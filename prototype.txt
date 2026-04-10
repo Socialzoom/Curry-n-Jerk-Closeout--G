@@ -1,0 +1,1636 @@
+// @ts-nocheck
+/* eslint-disable */
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { 
+  LayoutDashboard, Wallet, Users, Settings, Plus, 
+  CreditCard, DollarSign, Calendar, CheckCircle2, 
+  Smartphone, History, Menu, X, ChefHat, CloudOff, Cloud, 
+  Lock, LogOut, Trash2, Download, Pencil, Landmark, MessageSquare, Send, Camera, Image as ImageIcon, ArrowDownToLine, ArrowUpFromLine
+} from 'lucide-react';
+
+// --- FIREBASE SETUP ---
+import { initializeApp } from 'firebase/app';
+import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot } from 'firebase/firestore';
+
+// Your web app's Firebase configuration
+const firebaseConfig = {
+  apiKey: "AIzaSyAL6ZuYIMcnl3SEYq3fS87w5MSO3gIPLPE",
+  authDomain: "curry-n--jerk-checkout.firebaseapp.com",
+  projectId: "curry-n--jerk-checkout",
+  storageBucket: "curry-n--jerk-checkout.firebasestorage.app",
+  messagingSenderId: "834834546688",
+  appId: "1:834834546688:web:23003287d983d030d618e5",
+  measurementId: "G-BC0T305B6R"
+};
+
+const isFirebaseConfigured = firebaseConfig.apiKey !== "YOUR_API_KEY";
+
+let db;
+if (isFirebaseConfigured) {
+  const app = initializeApp(firebaseConfig);
+  db = getFirestore(app);
+}
+
+// --- IMAGE COMPRESSION HELPER ---
+const compressImage = (file, maxWidth = 800, quality = 0.6) => {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = (event) => {
+      const img = new Image();
+      img.src = event.target.result;
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let width = img.width;
+        let height = img.height;
+        if (width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+    };
+  });
+};
+
+// --- HYBRID DATABASE HOOKS ---
+function useDatabaseCollection(collectionName, localKey) {
+  const [data, setData] = useState(() => {
+    if (!isFirebaseConfigured) {
+      const item = window.localStorage.getItem(localKey);
+      return item ? JSON.parse(item) : [];
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    if (isFirebaseConfigured) {
+      const unsubscribe = onSnapshot(
+        collection(db, collectionName), 
+        (snapshot) => {
+          setData(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+        },
+        (error) => {
+          console.error(`Firebase snapshot error on ${collectionName}:`, error);
+        }
+      );
+      return unsubscribe;
+    }
+  }, [collectionName]);
+
+  const addRecord = async (record) => {
+    if (isFirebaseConfigured) {
+      await setDoc(doc(db, collectionName, record.id), record);
+    } else {
+      const newData = [...data, record];
+      setData(newData);
+      window.localStorage.setItem(localKey, JSON.stringify(newData));
+    }
+  };
+
+  const updateRecord = async (record) => {
+    if (isFirebaseConfigured) {
+      await setDoc(doc(db, collectionName, record.id), record);
+    } else {
+      const newData = data.map(item => item.id === record.id ? record : item);
+      setData(newData);
+      window.localStorage.setItem(localKey, JSON.stringify(newData));
+    }
+  };
+
+  const deleteRecord = async (id) => {
+    if (isFirebaseConfigured) {
+      await deleteDoc(doc(db, collectionName, id));
+    } else {
+      const newData = data.filter(item => item.id !== id);
+      setData(newData);
+      window.localStorage.setItem(localKey, JSON.stringify(newData));
+    }
+  };
+
+  const clearAll = async () => {
+    if (isFirebaseConfigured) {
+      data.forEach(async (item) => {
+        await deleteDoc(doc(db, collectionName, item.id));
+      });
+    } else {
+      setData([]);
+      window.localStorage.removeItem(localKey);
+    }
+  };
+
+  return { data, addRecord, updateRecord, deleteRecord, clearAll };
+}
+
+function useDatabaseSettings(docName, localKey, initialValue) {
+  const [settings, setSettings] = useState(() => {
+    if (!isFirebaseConfigured) {
+      const item = window.localStorage.getItem(localKey);
+      return item ? JSON.parse(item) : initialValue;
+    }
+    return initialValue;
+  });
+
+  useEffect(() => {
+    if (isFirebaseConfigured) {
+      const unsubscribe = onSnapshot(
+        doc(db, 'settings', docName), 
+        (docSnap) => {
+          if (docSnap.exists()) {
+            setSettings(docSnap.data());
+          } else {
+            setDoc(doc(db, 'settings', docName), initialValue);
+          }
+        },
+        (error) => {
+          console.error(`Firebase settings error:`, error);
+        }
+      );
+      return unsubscribe;
+    }
+  }, [docName]);
+
+  const updateSettings = async (newSettings) => {
+    if (isFirebaseConfigured) {
+      await setDoc(doc(db, 'settings', docName), newSettings);
+    } else {
+      setSettings(newSettings);
+      window.localStorage.setItem(localKey, JSON.stringify(newSettings));
+    }
+  };
+
+  return [settings, updateSettings];
+}
+
+// --- HELPER: BUSINESS DAY LOGIC ---
+const getBusinessDate = (dateVal, offsetHours = 4) => {
+  const d = new Date(dateVal);
+  d.setHours(d.getHours() - parseFloat(offsetHours || 0));
+  return d;
+};
+
+// Formats a local date object into a string for input type="date"
+const getLocalDateString = (dateObj) => {
+  const d = dateObj ? new Date(dateObj) : new Date();
+  const pad = (n) => n.toString().padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+// Formats a local date object into a string for input type="datetime-local"
+const getLocalDateTimeString = (dateObj) => {
+  const d = dateObj ? new Date(dateObj) : new Date();
+  const pad = (n) => n.toString().padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+export default function App() {
+  // --- AUTHENTICATION STATE ---
+  const [authUser, setAuthUser] = useState(() => sessionStorage.getItem('cnj-auth-user'));
+  const isAuthenticated = !!authUser;
+
+  // --- APP STATE ---
+  const { data: employees, addRecord: addEmployee, deleteRecord: removeEmployee } = useDatabaseCollection('employees', 'cj-employees');
+  const { data: managers, addRecord: addManager, deleteRecord: removeManager } = useDatabaseCollection('managers', 'cj-managers');
+  const { data: transactions, addRecord: addTransaction, updateRecord: updateTransaction, deleteRecord: deleteTransaction, clearAll: clearTransactions } = useDatabaseCollection('transactions', 'cj-transactions');
+  const { data: notes, addRecord: addNote, deleteRecord: deleteNote } = useDatabaseCollection('notes', 'cj-notes');
+  const [settings, setSettings] = useDatabaseSettings('general', 'cj-settings', { 
+    drawer1Starting: 200, drawer2Starting: 200, cashOnHandStarting: 500, businessDayOffset: 4, ownerEmail: '', accountantEmail: '' 
+  });
+
+  // --- UI STATE ---
+  const [currentTab, setCurrentTab] = useState('dashboard');
+  const [timeFilter, setTimeFilter] = useState('day');
+  const [selectedDate, setSelectedDate] = useState(() => getLocalDateString()); // The master reference date
+  const [notification, setNotification] = useState(null);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [editingTx, setEditingTx] = useState(null); 
+
+  // --- DERIVED DATA & FILTERS ---
+  const offsetHours = parseFloat(settings.businessDayOffset || 4);
+
+  const filteredTransactions = useMemo(() => {
+    // Parse selected date safely as a local date (noon prevents timezone shift issues)
+    const [year, month, day] = selectedDate.split('-');
+    const refDate = new Date(year, month - 1, day, 12, 0, 0);
+
+    return transactions.filter(t => {
+      const txBusinessDate = getBusinessDate(t.timestamp, offsetHours);
+      if (timeFilter === 'day') return txBusinessDate.getFullYear() === refDate.getFullYear() && txBusinessDate.getMonth() === refDate.getMonth() && txBusinessDate.getDate() === refDate.getDate(); 
+      if (timeFilter === 'week') {
+        const startOfWeek = new Date(refDate);
+        startOfWeek.setDate(refDate.getDate() - refDate.getDay());
+        startOfWeek.setHours(0,0,0,0);
+        const endOfWeek = new Date(startOfWeek);
+        endOfWeek.setDate(startOfWeek.getDate() + 7);
+        return txBusinessDate >= startOfWeek && txBusinessDate < endOfWeek;
+      }
+      if (timeFilter === 'month') return txBusinessDate.getMonth() === refDate.getMonth() && txBusinessDate.getFullYear() === refDate.getFullYear(); 
+      if (timeFilter === 'year') return txBusinessDate.getFullYear() === refDate.getFullYear(); 
+      return true;
+    });
+  }, [transactions, timeFilter, settings.businessDayOffset, selectedDate]);
+
+  const filteredNotes = useMemo(() => {
+    const [year, month, day] = selectedDate.split('-');
+    const refDate = new Date(year, month - 1, day, 12, 0, 0);
+
+    return notes.filter(n => {
+      const noteBusinessDate = getBusinessDate(n.timestamp, offsetHours);
+      if (timeFilter === 'day') return noteBusinessDate.getFullYear() === refDate.getFullYear() && noteBusinessDate.getMonth() === refDate.getMonth() && noteBusinessDate.getDate() === refDate.getDate(); 
+      if (timeFilter === 'week') {
+        const startOfWeek = new Date(refDate);
+        startOfWeek.setDate(refDate.getDate() - refDate.getDay());
+        startOfWeek.setHours(0,0,0,0);
+        const endOfWeek = new Date(startOfWeek);
+        endOfWeek.setDate(startOfWeek.getDate() + 7);
+        return noteBusinessDate >= startOfWeek && noteBusinessDate < endOfWeek;
+      }
+      if (timeFilter === 'month') return noteBusinessDate.getMonth() === refDate.getMonth() && noteBusinessDate.getFullYear() === refDate.getFullYear(); 
+      if (timeFilter === 'year') return noteBusinessDate.getFullYear() === refDate.getFullYear(); 
+      return true;
+    });
+  }, [notes, timeFilter, settings.businessDayOffset, selectedDate]);
+
+  // Instead of 'today', it calculates balances based on the currently selected Date
+  const selectedDayTransactions = useMemo(() => {
+    const [year, month, day] = selectedDate.split('-');
+    const refDate = new Date(year, month - 1, day, 12, 0, 0);
+    return transactions.filter(t => {
+      const txBusinessDate = getBusinessDate(t.timestamp, offsetHours);
+      return txBusinessDate.getFullYear() === refDate.getFullYear() && txBusinessDate.getMonth() === refDate.getMonth() && txBusinessDate.getDate() === refDate.getDate();
+    });
+  }, [transactions, settings.businessDayOffset, selectedDate]);
+
+  // Totals for the selected view
+  const payoutsOnly = filteredTransactions.filter(t => t.type === 'payout' || !t.type); 
+  const payinsOnly = filteredTransactions.filter(t => t.type === 'payin');
+  const depositsOnly = filteredTransactions.filter(t => t.type === 'deposit');
+  const expensesOnly = filteredTransactions.filter(t => t.type === 'expense');
+
+  // Payouts (House pays staff)
+  const totalPayout = payoutsOnly.reduce((sum, t) => sum + parseFloat(t.totalAmount || 0), 0);
+  const totalCash = payoutsOnly.reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+  const totalDigital = payoutsOnly.reduce((sum, t) => sum + parseFloat(t.digitalAmount || 0), 0);
+  const totalApplePay = payoutsOnly.reduce((sum, t) => sum + parseFloat(t.applePayAmount || (t.digitalMethod === 'Apple Pay' ? t.digitalAmount : 0)), 0);
+  const totalCashApp = payoutsOnly.reduce((sum, t) => sum + parseFloat(t.cashAppAmount || (t.digitalMethod === 'CashApp' ? t.digitalAmount : 0)), 0);
+  
+  // Pay-Ins (Staff pays house)
+  const totalPayIns = payinsOnly.reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+
+  // Other Outputs
+  const totalDeposits = depositsOnly.reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+  const totalExpenses = expensesOnly.reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+
+  // Drawer Balances (Using SELECTED DATE'S business day transactions)
+  // Cash OUT
+  const drawer1CashPaid = selectedDayTransactions.filter(t => t.drawerId === '1' && (t.type === 'payout' || !t.type)).reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+  const drawer1Deposited = selectedDayTransactions.filter(t => t.drawerId === '1' && t.type === 'deposit').reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+  const drawer1Expenses = selectedDayTransactions.filter(t => t.drawerId === '1' && t.type === 'expense').reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+  
+  const drawer2CashPaid = selectedDayTransactions.filter(t => t.drawerId === '2' && (t.type === 'payout' || !t.type)).reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+  const drawer2Deposited = selectedDayTransactions.filter(t => t.drawerId === '2' && t.type === 'deposit').reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+  const drawer2Expenses = selectedDayTransactions.filter(t => t.drawerId === '2' && t.type === 'expense').reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+  
+  const safeCashPaid = selectedDayTransactions.filter(t => t.drawerId === 'safe' && (t.type === 'payout' || !t.type)).reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+  const safeDeposited = selectedDayTransactions.filter(t => t.drawerId === 'safe' && t.type === 'deposit').reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+  const safeExpenses = selectedDayTransactions.filter(t => t.drawerId === 'safe' && t.type === 'expense').reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+
+  // Cash IN
+  const drawer1PayIns = selectedDayTransactions.filter(t => t.drawerId === '1' && t.type === 'payin').reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+  const drawer2PayIns = selectedDayTransactions.filter(t => t.drawerId === '2' && t.type === 'payin').reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+  const safePayIns = selectedDayTransactions.filter(t => t.drawerId === 'safe' && t.type === 'payin').reduce((sum, t) => sum + parseFloat(t.cashAmount || 0), 0);
+  
+  // Final Math (Starting - CashOut + CashIn)
+  const drawer1Balance = parseFloat(settings.drawer1Starting || 0) - drawer1CashPaid - drawer1Deposited - drawer1Expenses + drawer1PayIns;
+  const drawer2Balance = parseFloat(settings.drawer2Starting || 0) - drawer2CashPaid - drawer2Deposited - drawer2Expenses + drawer2PayIns;
+  const safeBalance = parseFloat(settings.cashOnHandStarting || 0) - safeCashPaid - safeDeposited - safeExpenses + safePayIns;
+
+  // --- GLOBAL FUNCTIONS ---
+  const showNotification = (message) => {
+    setNotification(message);
+    setTimeout(() => setNotification(null), 3000);
+  };
+
+  const handleDeleteTx = async (id) => {
+    if (window.confirm("Are you sure you want to delete this record? This cannot be undone.")) {
+      try {
+        await deleteTransaction(id);
+        showNotification("Record deleted successfully.");
+      } catch (error) { showNotification("Error deleting record."); }
+    }
+  };
+
+  const handleEditTx = (tx) => {
+    setEditingTx(tx);
+    setCurrentTab('closeout');
+  };
+
+  const exportToCSV = () => {
+    const headers = ['Date', 'Time', 'Type', 'Employee/Category', 'Manager', 'Total Amount', 'Cash Amount', 'Apple Pay', 'CashApp', 'Drawer/Safe', 'Notes'];
+    const rows = filteredTransactions.map(tx => {
+      const type = tx.type === 'deposit' ? 'FOH Drop' : tx.type === 'expense' ? 'Store Expense' : tx.type === 'payin' ? 'Employee Pay-In' : 'Employee Payout';
+      
+      let empOrCat = 'N/A';
+      if (tx.type === 'expense') empOrCat = tx.expenseCategory || 'Expense';
+      else if (tx.type === 'payout' || tx.type === 'payin' || !tx.type) empOrCat = employees.find(e => e.id === tx.employeeId)?.name || 'Unknown Employee';
+
+      const date = new Date(tx.timestamp).toLocaleDateString();
+      const time = new Date(tx.timestamp).toLocaleTimeString();
+      const drawerName = tx.drawerId === 'safe' ? 'Cash on Hand (Safe)' : tx.drawerId ? `Drawer ${tx.drawerId}` : 'N/A';
+      const notesStr = tx.expenseNote ? `"${tx.expenseNote}"` : (tx.receiptImage ? '"Has Receipt"' : '');
+
+      return [
+        date, time, type, `"${empOrCat}"`, `"${tx.managerName || 'Admin'}"`, 
+        tx.totalAmount, tx.cashAmount, tx.applePayAmount || 0, tx.cashAppAmount || 0, `"${drawerName}"`, notesStr
+      ].join(',');
+    });
+    
+    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(','), ...rows].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    
+    const [year, month, day] = selectedDate.split('-');
+    const dateStrForFileName = new Date(year, month - 1, day, 12, 0, 0).toLocaleDateString().replace(/\//g,'-');
+
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `CNJ_Report_${timeFilter}_${dateStrForFileName}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleLogout = () => {
+    sessionStorage.removeItem('cnj-auth-user');
+    setAuthUser(null);
+  };
+
+  // --- SUB-COMPONENTS ---
+  const LoginScreen = () => {
+    const [selectedUserId, setSelectedUserId] = useState('Admin');
+    const [password, setPassword] = useState('');
+    const [errorMsg, setErrorMsg] = useState('');
+
+    const handleLogin = (e) => {
+      e.preventDefault();
+      if (selectedUserId === 'Admin') {
+        if (password === '@JerkChicken2018#') {
+          sessionStorage.setItem('cnj-auth-user', 'Master Admin');
+          setAuthUser('Master Admin');
+        } else { setErrorMsg('Invalid Master Admin password.'); }
+      } else {
+        const manager = managers.find(m => m.id === selectedUserId);
+        if (manager && manager.pin === password) {
+          sessionStorage.setItem('cnj-auth-user', manager.name);
+          setAuthUser(manager.name);
+        } else { setErrorMsg('Invalid PIN.'); }
+      }
+    };
+
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4 font-sans">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-300">
+          <div className="bg-orange-500 p-8 text-center flex flex-col items-center">
+            <div className="bg-white p-4 rounded-full shadow-inner mb-4">
+              <ChefHat size={40} className="text-orange-500"/>
+            </div>
+            <h1 className="text-2xl font-bold text-white tracking-tight">Curry n Jerk</h1>
+            <p className="text-orange-100 mt-1">Closeout Portal</p>
+          </div>
+          <form onSubmit={handleLogin} className="p-8 space-y-6">
+            {errorMsg && (
+              <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm text-center border border-red-200">{errorMsg}</div>
+            )}
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-2">Select User</label>
+              <select 
+                value={selectedUserId}
+                onChange={(e) => { setSelectedUserId(e.target.value); setPassword(''); setErrorMsg(''); }}
+                className="w-full border border-slate-300 rounded-lg p-3 outline-none focus:ring-2 focus:ring-orange-500 bg-white"
+              >
+                <option value="Admin">Master Admin</option>
+                {managers.map(m => <option key={m.id} value={m.id}>{m.name} (Manager)</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-2">
+                {selectedUserId === 'Admin' ? 'Admin Password' : '4-Digit PIN'}
+              </label>
+              <input
+                type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg p-3 outline-none focus:ring-2 focus:ring-orange-500 tracking-widest text-lg"
+                placeholder={selectedUserId === 'Admin' ? "Enter password" : "Enter PIN"} required
+              />
+            </div>
+            <button type="submit" className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-4 rounded-xl transition-colors shadow-md flex justify-center items-center gap-2">
+              <Lock size={18} /> Login to Portal
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  };
+
+  const DashboardTab = () => {
+    const [depositAmount, setDepositAmount] = useState('');
+    const [depositSource, setDepositSource] = useState('safe');
+    const [newNote, setNewNote] = useState('');
+    const [expAmount, setExpAmount] = useState('');
+    const [expSource, setExpSource] = useState('safe');
+    const [expCategory, setExpCategory] = useState('Groceries');
+    const [expNote, setExpNote] = useState('');
+    const [expImage, setExpImage] = useState(null);
+    const [isUploading, setIsUploading] = useState(false);
+    const [viewReceipt, setViewReceipt] = useState(null);
+    const fileInputRef = useRef(null);
+
+    const handleDeposit = async (e) => {
+      e.preventDefault();
+      const amt = parseFloat(depositAmount || 0);
+      if (amt <= 0) return showNotification("Enter a valid drop amount.");
+      
+      const bal = depositSource === '1' ? drawer1Balance : depositSource === '2' ? drawer2Balance : safeBalance;
+      if (amt > bal) return showNotification(`Not enough funds in selected source. Balance is $${bal.toFixed(2)}`);
+
+      // We assign it to the currently selected Dashboard date, not necessarily "now"
+      // Default to "now" time, but correctly assign it to the right day
+      const [year, month, day] = selectedDate.split('-');
+      const today = new Date();
+      const assignedDate = new Date(year, month - 1, day, today.getHours(), today.getMinutes(), 0);
+
+      const newTx = {
+        id: Date.now().toString(),
+        timestamp: assignedDate.toISOString(),
+        type: 'deposit',
+        managerName: authUser,
+        drawerId: depositSource,
+        totalAmount: amt,
+        cashAmount: amt,
+        digitalAmount: 0,
+      };
+
+      try {
+        await addTransaction(newTx);
+        setDepositAmount('');
+        showNotification("FOH drop recorded successfully!");
+      } catch (error) { showNotification("Error recording drop."); }
+    };
+
+    const handleExpenseImage = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      setIsUploading(true);
+      try {
+        const compressedBase64 = await compressImage(file);
+        setExpImage(compressedBase64);
+      } catch (error) {
+        showNotification("Error compressing image.");
+      }
+      setIsUploading(false);
+    };
+
+    const handleExpense = async (e) => {
+      e.preventDefault();
+      const amt = parseFloat(expAmount || 0);
+      if (amt <= 0) return showNotification("Enter a valid expense amount.");
+      
+      const bal = expSource === '1' ? drawer1Balance : expSource === '2' ? drawer2Balance : safeBalance;
+      if (amt > bal) return showNotification(`Not enough funds in selected source. Balance is $${bal.toFixed(2)}`);
+
+      const [year, month, day] = selectedDate.split('-');
+      const today = new Date();
+      const assignedDate = new Date(year, month - 1, day, today.getHours(), today.getMinutes(), 0);
+
+      const newTx = {
+        id: Date.now().toString(),
+        timestamp: assignedDate.toISOString(),
+        type: 'expense',
+        managerName: authUser,
+        drawerId: expSource,
+        expenseCategory: expCategory,
+        expenseNote: expNote.trim(),
+        receiptImage: expImage,
+        totalAmount: amt,
+        cashAmount: amt,
+        digitalAmount: 0,
+      };
+
+      try {
+        await addTransaction(newTx);
+        setExpAmount('');
+        setExpNote('');
+        setExpImage(null);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        showNotification("Store expense logged successfully!");
+      } catch (error) { showNotification("Error logging expense."); }
+    };
+
+    const handleAddNote = async (e) => {
+      e.preventDefault();
+      if (!newNote.trim()) return;
+
+      const [year, month, day] = selectedDate.split('-');
+      const today = new Date();
+      const assignedDate = new Date(year, month - 1, day, today.getHours(), today.getMinutes(), 0);
+
+      try {
+        await addNote({
+          id: Date.now().toString(),
+          timestamp: assignedDate.toISOString(),
+          text: newNote.trim(),
+          managerName: authUser
+        });
+        setNewNote('');
+      } catch (error) { showNotification("Error adding note."); }
+    };
+
+    const handleEndOfDay = () => {
+      if (timeFilter !== 'day') {
+        setTimeFilter('day');
+        showNotification("Switched to Daily view. Please click 'Run End of Day' again to generate the report.");
+        return;
+      }
+
+      exportToCSV();
+      showNotification("Downloading CSV and opening your email app...");
+
+      const [year, month, day] = selectedDate.split('-');
+      const dateStr = new Date(year, month - 1, day, 12, 0, 0).toLocaleDateString();
+
+      const body = `End of Day Report for Curry n Jerk - ${dateStr}
+Generated by: ${authUser}
+
+--- PAYOUT SUMMARY (House -> Staff) ---
+Total Payouts: $${totalPayout.toFixed(2)}
+Cash Paid Out: $${totalCash.toFixed(2)}
+Digital Payouts: $${totalDigital.toFixed(2)} (Apple: $${totalApplePay.toFixed(2)}, CashApp: $${totalCashApp.toFixed(2)})
+
+--- PAY-INS SUMMARY (Staff -> House) ---
+Total Cash Collected from Staff: $${totalPayIns.toFixed(2)}
+
+--- FOH DROPS ---
+Total Dropped: $${totalDeposits.toFixed(2)}
+
+--- STORE EXPENSES ---
+Total Store Expenses: $${totalExpenses.toFixed(2)}
+
+--- ENDING BALANCES ---
+Drawer 1: $${drawer1Balance.toFixed(2)}
+Drawer 2: $${drawer2Balance.toFixed(2)}
+Safe: $${safeBalance.toFixed(2)}
+
+NOTE: Don't forget to attach the downloaded CSV file to this email!`;
+
+      const subject = `Curry n Jerk End of Day Report - ${dateStr}`;
+      const emails = [settings.ownerEmail, settings.accountantEmail].filter(Boolean).join(',');
+      const mailto = `mailto:${emails}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      
+      window.location.href = mailto;
+    };
+
+    return (
+      <div className="space-y-6 animate-in fade-in duration-300">
+        
+        {/* Receipt Modal */}
+        {viewReceipt && (
+          <div className="fixed inset-0 z-[100] bg-slate-900/90 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
+             <div className="relative max-w-2xl w-full flex flex-col items-center">
+               <button onClick={() => setViewReceipt(null)} className="absolute -top-12 right-0 text-white bg-slate-800 hover:bg-red-500 rounded-full p-2 transition-colors">
+                 <X size={28}/>
+               </button>
+               <img src={viewReceipt} className="w-full max-h-[85vh] object-contain rounded-xl shadow-2xl border border-slate-700" alt="Receipt" />
+             </div>
+          </div>
+        )}
+
+        {/* Header & Filters */}
+        <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <div className="flex items-center gap-4">
+            <h2 className="text-2xl font-bold text-slate-800">Dashboard</h2>
+            <div className="flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-lg px-3 py-2 text-sm font-medium">
+              <Calendar size={16} className="text-slate-500" />
+              <input 
+                type="date" 
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className="outline-none text-slate-700 bg-transparent cursor-pointer font-bold"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row flex-wrap gap-3">
+            <div className="flex bg-slate-100 p-1 rounded-lg">
+              {['day', 'week', 'month', 'year'].map((period) => (
+                <button
+                  key={period} onClick={() => setTimeFilter(period)}
+                  className={`px-4 py-2 rounded-md text-sm font-medium capitalize transition-colors ${
+                    timeFilter === period ? 'bg-orange-500 text-white shadow' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {period}
+                </button>
+              ))}
+            </div>
+            <button onClick={exportToCSV} className="flex items-center gap-2 px-4 py-2 bg-slate-800 text-white rounded-lg hover:bg-slate-700 transition-colors text-sm font-medium shadow-sm">
+              <Download size={16}/> Export CSV
+            </button>
+            <button onClick={handleEndOfDay} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium shadow-sm">
+              <Send size={16}/> Run End of Day
+            </button>
+          </div>
+        </div>
+
+        {/* Top 6 Overview Cards */}
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
+          <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-100 flex flex-col justify-between">
+            <div className="flex justify-between items-start">
+              <div>
+                <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Total Payouts</p>
+                <h3 className="text-2xl font-bold text-slate-800 mt-1">${totalPayout.toFixed(2)}</h3>
+              </div>
+              <div className="bg-orange-100 p-2 rounded-lg text-orange-600 hidden xl:block"><ArrowUpFromLine size={18} /></div>
+            </div>
+          </div>
+
+          <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-100 flex flex-col justify-between">
+            <div className="flex justify-between items-start">
+              <div>
+                <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Cash Payouts</p>
+                <h3 className="text-2xl font-bold text-orange-600 mt-1">${totalCash.toFixed(2)}</h3>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-100 flex flex-col justify-between">
+            <div className="flex justify-between items-start">
+              <div>
+                <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Digital Payouts</p>
+                <h3 className="text-2xl font-bold text-blue-600 mt-1">${totalDigital.toFixed(2)}</h3>
+              </div>
+            </div>
+            <div className="flex justify-between mt-3 text-xs text-slate-500 border-t border-slate-50 pt-2">
+              <span>AP: <span className="font-semibold">${totalApplePay.toFixed(2)}</span></span>
+              <span>CA: <span className="font-semibold">${totalCashApp.toFixed(2)}</span></span>
+            </div>
+          </div>
+          
+          <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-100 flex flex-col justify-between border-l-4 border-l-emerald-500">
+            <div className="flex justify-between items-start">
+              <div>
+                <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Emp. Pay-Ins</p>
+                <h3 className="text-2xl font-bold text-emerald-600 mt-1">${totalPayIns.toFixed(2)}</h3>
+              </div>
+              <div className="bg-emerald-100 p-2 rounded-lg text-emerald-600 hidden xl:block"><ArrowDownToLine size={18} /></div>
+            </div>
+          </div>
+
+          <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-100 flex flex-col justify-between">
+            <div className="flex justify-between items-start">
+              <div>
+                <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider">FOH Drops</p>
+                <h3 className="text-2xl font-bold text-purple-600 mt-1">${totalDeposits.toFixed(2)}</h3>
+              </div>
+              <div className="bg-purple-100 p-2 rounded-lg text-purple-600 hidden xl:block"><Landmark size={18} /></div>
+            </div>
+          </div>
+
+          <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-100 flex flex-col justify-between">
+            <div className="flex justify-between items-start">
+              <div>
+                <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Store Expenses</p>
+                <h3 className="text-2xl font-bold text-red-500 mt-1">${totalExpenses.toFixed(2)}</h3>
+              </div>
+              <div className="bg-red-100 p-2 rounded-lg text-red-600 hidden xl:block"><Camera size={18} /></div>
+            </div>
+          </div>
+        </div>
+
+        {/* 3 Drawer Balances */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
+          <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-xl p-6 shadow-md text-white">
+            <h3 className="text-lg font-semibold mb-4 text-slate-200">Drawer 1 (Main)</h3>
+            <p className="text-slate-400 text-sm">Balance on Selected Date</p>
+            <p className="text-3xl font-bold mt-1 mb-4">${drawer1Balance.toFixed(2)}</p>
+            <div className="grid grid-cols-5 text-xs text-slate-400 border-t border-slate-700 pt-3 gap-1 text-center">
+              <div>Start<br/><span className="text-slate-200">${parseFloat(settings.drawer1Starting || 0).toFixed(2)}</span></div>
+              <div>Paid<br/><span className="text-slate-200">${drawer1CashPaid.toFixed(2)}</span></div>
+              <div>Drop<br/><span className="text-purple-300">${drawer1Deposited.toFixed(2)}</span></div>
+              <div>Exp<br/><span className="text-red-300">${drawer1Expenses.toFixed(2)}</span></div>
+              <div>In<br/><span className="text-emerald-400">+${drawer1PayIns.toFixed(2)}</span></div>
+            </div>
+          </div>
+          
+          <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-xl p-6 shadow-md text-white">
+            <h3 className="text-lg font-semibold mb-4 text-slate-200">Drawer 2 (Bar)</h3>
+            <p className="text-slate-400 text-sm">Balance on Selected Date</p>
+            <p className="text-3xl font-bold mt-1 mb-4">${drawer2Balance.toFixed(2)}</p>
+            <div className="grid grid-cols-5 text-xs text-slate-400 border-t border-slate-700 pt-3 gap-1 text-center">
+              <div>Start<br/><span className="text-slate-200">${parseFloat(settings.drawer2Starting || 0).toFixed(2)}</span></div>
+              <div>Paid<br/><span className="text-slate-200">${drawer2CashPaid.toFixed(2)}</span></div>
+              <div>Drop<br/><span className="text-purple-300">${drawer2Deposited.toFixed(2)}</span></div>
+              <div>Exp<br/><span className="text-red-300">${drawer2Expenses.toFixed(2)}</span></div>
+              <div>In<br/><span className="text-emerald-400">+${drawer2PayIns.toFixed(2)}</span></div>
+            </div>
+          </div>
+
+          <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-xl p-6 shadow-md text-white border border-slate-700">
+            <h3 className="text-lg font-semibold mb-4 text-slate-200">Cash on Hand (Safe)</h3>
+            <p className="text-slate-400 text-sm">Balance on Selected Date</p>
+            <p className="text-3xl font-bold mt-1 mb-4 text-emerald-400">${safeBalance.toFixed(2)}</p>
+            <div className="grid grid-cols-5 text-xs text-slate-400 border-t border-slate-700 pt-3 gap-1 text-center">
+              <div>Start<br/><span className="text-slate-200">${parseFloat(settings.cashOnHandStarting || 0).toFixed(2)}</span></div>
+              <div>Paid<br/><span className="text-slate-200">${safeCashPaid.toFixed(2)}</span></div>
+              <div>Drop<br/><span className="text-purple-300">${safeDeposited.toFixed(2)}</span></div>
+              <div>Exp<br/><span className="text-red-300">${safeExpenses.toFixed(2)}</span></div>
+              <div>In<br/><span className="text-emerald-400">+${safePayIns.toFixed(2)}</span></div>
+            </div>
+          </div>
+        </div>
+
+        {/* Actions Row: Deposit | Expense | Notes */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
+          
+          {/* Log FOH Drop */}
+          <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100 flex flex-col">
+            <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
+              <Landmark className="text-purple-500" /> Log FOH Drop
+            </h3>
+            <form onSubmit={handleDeposit} className="space-y-4 flex-1 flex flex-col justify-end">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 uppercase mb-1">Take Funds From</label>
+                <select 
+                  value={depositSource} onChange={(e) => setDepositSource(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-purple-500 bg-white"
+                >
+                  <option value="safe">Safe (Bal: ${safeBalance.toFixed(2)})</option>
+                  <option value="1">Drawer 1 (Bal: ${drawer1Balance.toFixed(2)})</option>
+                  <option value="2">Drawer 2 (Bal: ${drawer2Balance.toFixed(2)})</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 uppercase mb-1">Drop Amount</label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <DollarSign className="h-5 w-5 text-slate-400" />
+                  </div>
+                  <input
+                    type="text" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value.replace(/[^0-9.]/g, ''))}
+                    className="w-full border border-slate-300 rounded-lg p-2.5 pl-10 outline-none focus:ring-2 focus:ring-purple-500 text-lg font-semibold"
+                    placeholder="0.00" required
+                  />
+                </div>
+              </div>
+              <button type="submit" className="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-3 rounded-lg transition-colors shadow-sm flex justify-center items-center gap-2 mt-2">
+                <CheckCircle2 size={18} /> Record Drop
+              </button>
+            </form>
+          </div>
+
+          {/* Log Store Expense */}
+          <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100 flex flex-col">
+            <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
+              <Camera className="text-red-500" /> Log Store Expense
+            </h3>
+            <form onSubmit={handleExpense} className="space-y-3 flex-1 flex flex-col justify-end">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wide mb-1">Source</label>
+                  <select 
+                    value={expSource} onChange={(e) => setExpSource(e.target.value)}
+                    className="w-full border border-slate-300 rounded-md p-2 text-sm outline-none focus:ring-2 focus:ring-red-500 bg-white"
+                  >
+                    <option value="safe">Safe</option>
+                    <option value="1">Drawer 1</option>
+                    <option value="2">Drawer 2</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wide mb-1">Category</label>
+                  <select 
+                    value={expCategory} onChange={(e) => setExpCategory(e.target.value)}
+                    className="w-full border border-slate-300 rounded-md p-2 text-sm outline-none focus:ring-2 focus:ring-red-500 bg-white"
+                  >
+                    <option value="Groceries">Groceries</option>
+                    <option value="Supplies">Supplies</option>
+                    <option value="Maintenance">Maintenance</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+              </div>
+              
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wide mb-1">Amount</label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-2 flex items-center pointer-events-none">
+                      <DollarSign className="h-4 w-4 text-slate-400" />
+                    </div>
+                    <input
+                      type="text" value={expAmount} onChange={(e) => setExpAmount(e.target.value.replace(/[^0-9.]/g, ''))}
+                      className="w-full border border-slate-300 rounded-md p-2 pl-7 outline-none focus:ring-2 focus:ring-red-500 font-semibold"
+                      placeholder="0.00" required
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wide mb-1">Receipt Image</label>
+                  <div className="relative">
+                    <input 
+                      type="file" accept="image/*" capture="environment"
+                      onChange={handleExpenseImage} ref={fileInputRef}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    />
+                    <div className={`w-full border ${expImage ? 'border-green-500 bg-green-50 text-green-700' : 'border-slate-300 bg-slate-50 text-slate-600'} border-dashed rounded-md p-2 flex items-center justify-center gap-2 text-sm font-medium transition-colors`}>
+                      {isUploading ? <span className="animate-pulse">Wait...</span> : expImage ? <><CheckCircle2 size={16}/> Saved!</> : <><Camera size={16}/> Snap</>}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wide mb-1">Description (Optional)</label>
+                <input 
+                  type="text" value={expNote} onChange={(e) => setExpNote(e.target.value)}
+                  placeholder="e.g. Lemons and limes from Kroger"
+                  className="w-full border border-slate-300 rounded-md p-2 text-sm outline-none focus:ring-2 focus:ring-red-500"
+                />
+              </div>
+
+              <button type="submit" disabled={isUploading} className={`w-full text-white font-bold py-2.5 rounded-lg transition-colors shadow-sm flex justify-center items-center gap-2 mt-2 ${isUploading ? 'bg-slate-400' : 'bg-red-500 hover:bg-red-600'}`}>
+                <Plus size={18} /> Add Expense
+              </button>
+            </form>
+          </div>
+
+          {/* Daily Notes */}
+          <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100 flex flex-col min-h-[300px]">
+            <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
+              <MessageSquare className="text-blue-500" /> Daily Notes
+            </h3>
+            <div className="flex-1 overflow-y-auto mb-4 space-y-3 max-h-[250px] pr-2">
+              {filteredNotes.length === 0 ? (
+                <p className="text-sm text-slate-400 text-center italic mt-10">No notes found for this period.</p>
+              ) : (
+                [...filteredNotes].reverse().map(n => (
+                  <div key={n.id} className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-sm relative group">
+                    <div className="flex justify-between items-start mb-1">
+                      <span className="font-semibold text-slate-700">{n.managerName}</span>
+                      <span className="text-xs text-slate-400">{new Date(n.timestamp).toLocaleTimeString([], {timeStyle: 'short'})}</span>
+                    </div>
+                    <p className="text-slate-600 leading-relaxed pr-6">{n.text}</p>
+                    <button 
+                      onClick={() => { if(window.confirm("Delete this note?")) deleteNote(n.id); }}
+                      className="absolute bottom-2 right-2 text-red-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition-opacity"
+                    >
+                      <Trash2 size={14}/>
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+            <form onSubmit={handleAddNote} className="flex gap-2 mt-auto pt-2 border-t border-slate-100">
+              <input 
+                type="text" value={newNote} onChange={(e) => setNewNote(e.target.value)}
+                placeholder="Type a note..."
+                className="flex-1 border border-slate-300 rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              />
+              <button type="submit" className="bg-blue-500 hover:bg-blue-600 text-white px-4 rounded-lg font-medium transition-colors">
+                Add
+              </button>
+            </form>
+          </div>
+        </div>
+
+        {/* Transactions Table */}
+        <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden mt-6">
+          <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
+            <h3 className="text-lg font-semibold text-slate-800">Recent Transactions</h3>
+            <span className="text-xs font-medium text-slate-500 bg-white px-2 py-1 rounded border border-slate-200">
+              Business Day cuts off at {offsetHours === 0 ? '12:00 AM' : `${offsetHours}:00 AM`}
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 text-sm text-slate-500">
+                  <th className="px-6 py-4 font-medium">Time</th>
+                  <th className="px-6 py-4 font-medium">Type</th>
+                  <th className="px-6 py-4 font-medium">User/Category</th>
+                  <th className="px-6 py-4 font-medium text-right">Cash Transferred</th>
+                  <th className="px-6 py-4 font-medium text-right">Digital Out</th>
+                  <th className="px-6 py-4 font-medium">Method/Note</th>
+                  <th className="px-6 py-4 font-medium text-center">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {filteredTransactions.length === 0 ? (
+                  <tr>
+                    <td colSpan="7" className="px-6 py-8 text-center text-slate-500">
+                      No transactions found for this period.
+                    </td>
+                  </tr>
+                ) : (
+                  [...filteredTransactions].reverse().map((tx) => {
+                    const isDeposit = tx.type === 'deposit';
+                    const isExpense = tx.type === 'expense';
+                    const isPayIn = tx.type === 'payin';
+                    const isPayout = tx.type === 'payout' || !tx.type;
+                    const emp = employees.find(e => e.id === tx.employeeId);
+                    
+                    return (
+                      <tr key={tx.id} className={`transition-colors ${isDeposit ? 'bg-purple-50/40 hover:bg-purple-50' : isExpense ? 'bg-red-50/40 hover:bg-red-50' : isPayIn ? 'bg-emerald-50/40 hover:bg-emerald-50' : 'hover:bg-slate-50'}`}>
+                        <td className="px-6 py-4 whitespace-nowrap text-slate-600">
+                          {new Date(tx.timestamp).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider ${isDeposit ? 'bg-purple-100 text-purple-700' : isExpense ? 'bg-red-100 text-red-700' : isPayIn ? 'bg-emerald-100 text-emerald-700' : 'bg-orange-100 text-orange-700'}`}>
+                            {isDeposit ? 'FOH Drop' : isExpense ? 'Expense' : isPayIn ? 'Pay-In' : 'Payout'}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className="font-semibold text-slate-800 block">
+                            {isDeposit ? '--' : isExpense ? tx.expenseCategory : (emp ? emp.name : 'Unknown')}
+                          </span>
+                          <span className="text-slate-400 text-[10px] uppercase tracking-wider">
+                            By {tx.managerName || 'Admin'}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4 text-right text-slate-800 font-semibold">
+                          {isPayIn ? <span className="text-emerald-600">+{parseFloat(tx.cashAmount).toFixed(2)}</span> : `-${parseFloat(tx.cashAmount).toFixed(2)}`}
+                          {tx.cashAmount > 0 && <span className={`text-[10px] uppercase block ${isExpense ? 'text-red-500' : isDeposit ? 'text-purple-500' : isPayIn ? 'text-emerald-600' : 'text-slate-400'}`}>{tx.drawerId === 'safe' ? 'Safe' : `Dr. ${tx.drawerId}`}</span>}
+                        </td>
+                        <td className="px-6 py-4 text-right text-blue-600">
+                          {isPayout ? `$${parseFloat(tx.digitalAmount).toFixed(2)}` : '--'}
+                        </td>
+                        <td className="px-6 py-4">
+                          {isDeposit ? <span className="text-slate-400 text-xs italic">FOH Drop</span> : 
+                           isExpense ? <span className="text-slate-600 text-xs italic">{tx.expenseNote || 'No description'}</span> : (
+                            <div className="flex gap-1 flex-wrap">
+                              {(tx.applePayAmount > 0 || tx.digitalMethod === 'Apple Pay') && (
+                                <span className="px-2 py-1 rounded text-[10px] font-medium bg-slate-100 text-slate-800 border border-slate-200">Apple Pay</span>
+                              )}
+                              {(tx.cashAppAmount > 0 || tx.digitalMethod === 'CashApp') && (
+                                <span className="px-2 py-1 rounded text-[10px] font-medium bg-green-100 text-green-800 border border-green-200">CashApp</span>
+                              )}
+                              {(!tx.applePayAmount && !tx.cashAppAmount && !tx.digitalMethod) && (
+                                <span className="text-slate-400 text-xs">N/A</span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-6 py-4 text-center">
+                          <div className="flex justify-center gap-1">
+                            {isExpense && tx.receiptImage && (
+                               <button onClick={() => setViewReceipt(tx.receiptImage)} className="text-emerald-500 hover:text-emerald-700 hover:bg-emerald-50 p-2 rounded-lg transition-colors" title="View Receipt">
+                                 <ImageIcon size={16} />
+                               </button>
+                            )}
+                            {(isPayout || isPayIn) && (
+                              <button onClick={() => handleEditTx(tx)} className="text-blue-400 hover:text-blue-600 hover:bg-blue-50 p-2 rounded-lg transition-colors" title="Edit Transaction">
+                                <Pencil size={16} />
+                              </button>
+                            )}
+                            <button onClick={() => handleDeleteTx(tx.id)} className="text-red-400 hover:text-red-600 hover:bg-red-50 p-2 rounded-lg transition-colors" title="Delete Record">
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const CloseoutTab = () => {
+    const [closeoutType, setCloseoutType] = useState('payout'); // 'payout' or 'payin'
+    const [selectedEmployee, setSelectedEmployee] = useState('');
+    const [cashInput, setCashInput] = useState('');
+    const [applePayInput, setApplePayInput] = useState('');
+    const [cashAppInput, setCashAppInput] = useState('');
+    const [selectedDrawer, setSelectedDrawer] = useState('1');
+    const [txDate, setTxDate] = useState(() => getLocalDateTimeString());
+    const [isSubmitting, setIsSubmitting] = useState(false);
+
+    useEffect(() => {
+      if (editingTx) {
+        setCloseoutType(editingTx.type === 'payin' ? 'payin' : 'payout');
+        setSelectedEmployee(editingTx.employeeId || '');
+        setCashInput(editingTx.cashAmount ? editingTx.cashAmount.toString() : '');
+        setApplePayInput(editingTx.applePayAmount ? editingTx.applePayAmount.toString() : '');
+        setCashAppInput(editingTx.cashAppAmount ? editingTx.cashAppAmount.toString() : '');
+        setSelectedDrawer(editingTx.drawerId || '1');
+        setTxDate(getLocalDateTimeString(new Date(editingTx.timestamp)));
+      } else {
+        setCloseoutType('payout');
+        setSelectedEmployee('');
+        setCashInput('');
+        setApplePayInput('');
+        setCashAppInput('');
+        setSelectedDrawer('1');
+        
+        // Default new checkouts to the currently selected dashboard date, or right now if it's today
+        const todayStr = getLocalDateString();
+        if (selectedDate !== todayStr) {
+          const [year, month, day] = selectedDate.split('-');
+          const refDate = new Date(year, month - 1, day, 23, 59, 0); // Default to end of selected day
+          setTxDate(getLocalDateTimeString(refDate));
+        } else {
+          setTxDate(getLocalDateTimeString(new Date()));
+        }
+      }
+    }, [editingTx, selectedDate]);
+
+    const handleInput = (val, setter) => { setter(val.replace(/[^0-9.]/g, '')); };
+
+    const numCash = parseFloat(cashInput || 0);
+    const numApplePay = parseFloat(applePayInput || 0);
+    const numCashApp = parseFloat(cashAppInput || 0);
+    const numTotal = numCash + numApplePay + numCashApp;
+
+    const handleSubmit = async (e) => {
+      e.preventDefault();
+      if (!selectedEmployee) { showNotification("Please select an employee."); return; }
+      if (numTotal <= 0) { showNotification("Please enter at least one payout/pay-in amount."); return; }
+
+      // We only check for insufficient funds if the House is paying the server (Payout)
+      if (numCash > 0 && closeoutType === 'payout') {
+        const currentBalance = selectedDrawer === '1' ? drawer1Balance : selectedDrawer === '2' ? drawer2Balance : safeBalance;
+        if (!editingTx && numCash > currentBalance) {
+          showNotification(`Not enough funds in ${selectedDrawer === 'safe' ? 'Safe' : 'Drawer ' + selectedDrawer}. Balance is $${currentBalance.toFixed(2)}`);
+          return;
+        }
+      }
+
+      setIsSubmitting(true);
+
+      const txToSave = {
+        id: editingTx ? editingTx.id : Date.now().toString(),
+        timestamp: new Date(txDate).toISOString(), // Use the custom selected date/time
+        type: closeoutType,
+        employeeId: selectedEmployee,
+        managerName: authUser,
+        drawerId: numCash > 0 ? selectedDrawer : null,
+        totalAmount: numTotal,
+        cashAmount: numCash,
+        digitalAmount: numApplePay + numCashApp,
+        applePayAmount: numApplePay,
+        cashAppAmount: numCashApp,
+        digitalMethod: null 
+      };
+
+      try {
+        if (editingTx) {
+          await updateTransaction(txToSave);
+          showNotification(`Transaction updated for ${employees.find(e => e.id === selectedEmployee)?.name}`);
+          setEditingTx(null); 
+        } else {
+          await addTransaction(txToSave);
+          showNotification(`Successfully recorded ${closeoutType === 'payin' ? 'collection from' : 'payout to'} ${employees.find(e => e.id === selectedEmployee)?.name}`);
+        }
+        
+        setCashInput('');
+        setApplePayInput('');
+        setCashAppInput('');
+        setSelectedEmployee('');
+      } catch (error) {
+        showNotification("Error saving to Firebase.");
+      }
+      setIsSubmitting(false);
+    };
+
+    return (
+      <div className="max-w-2xl mx-auto space-y-6 animate-in fade-in duration-300">
+        <div className="text-center mb-8">
+          <h2 className="text-2xl font-bold text-slate-800">
+            {editingTx ? 'Edit Transaction' : 'New Employee Closeout'}
+          </h2>
+          <p className="text-slate-500 mt-2">Logged in as: <span className="font-semibold text-slate-700">{authUser}</span></p>
+        </div>
+
+        {editingTx && (
+          <div className="bg-blue-50 border border-blue-200 text-blue-800 p-4 rounded-xl flex justify-between items-center shadow-sm">
+            <div>
+              <span className="font-semibold block">You are currently editing a transaction.</span>
+              <span className="text-sm opacity-80">Make your changes below and hit update.</span>
+            </div>
+            <button 
+              onClick={() => setEditingTx(null)}
+              className="bg-white text-blue-600 px-3 py-1.5 rounded-lg border border-blue-200 hover:bg-blue-100 transition-colors text-sm font-medium"
+            >
+              Cancel Edit
+            </button>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="bg-white p-6 md:p-8 rounded-xl shadow-sm border border-slate-100">
+          <div className="space-y-8">
+
+            {/* Toggle: Payout vs Pay-In */}
+            <div className="flex p-1 bg-slate-100 rounded-lg">
+              <button 
+                type="button"
+                onClick={() => setCloseoutType('payout')}
+                className={`flex-1 py-3 text-sm font-bold rounded-md transition-all ${closeoutType === 'payout' ? 'bg-orange-500 text-white shadow-md' : 'text-slate-500 hover:text-slate-700'}`}
+              >
+                House Owes Employee (Payout)
+              </button>
+              <button 
+                type="button"
+                onClick={() => setCloseoutType('payin')}
+                className={`flex-1 py-3 text-sm font-bold rounded-md transition-all ${closeoutType === 'payin' ? 'bg-emerald-500 text-white shadow-md' : 'text-slate-500 hover:text-slate-700'}`}
+              >
+                Employee Owes House (Pay-In)
+              </button>
+            </div>
+
+            {/* Retroactive Date & Time Editing */}
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl">
+              <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2 flex items-center gap-2">
+                <Calendar size={14}/> Transaction Date & Time
+              </label>
+              <input 
+                type="datetime-local" 
+                value={txDate} 
+                onChange={(e) => setTxDate(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-blue-500 bg-white font-medium"
+                required
+              />
+              {editingTx && <p className="text-xs text-blue-600 mt-2 font-medium">You are adjusting the original time of this transaction.</p>}
+            </div>
+            
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-2">Select Employee</label>
+              <select 
+                value={selectedEmployee} 
+                onChange={(e) => setSelectedEmployee(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg p-3 outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500 bg-white"
+                required
+              >
+                <option value="" disabled>Select Server / Bartender</option>
+                {employees.map(emp => (
+                  <option key={emp.id} value={emp.id}>{emp.name} ({emp.role})</option>
+                ))}
+              </select>
+              {employees.length === 0 && (
+                <p className="text-sm text-red-500 mt-2">No employees found. Please add them in the Settings tab.</p>
+              )}
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-5">
+              <h4 className="text-sm font-semibold text-slate-700 uppercase tracking-wider mb-2">
+                {closeoutType === 'payout' ? 'Payout Amounts' : 'Amounts Collected'}
+              </h4>
+              
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+                <label className="text-sm font-medium text-slate-700 flex items-center gap-2">
+                  <Wallet size={16} className={closeoutType === 'payin' ? 'text-emerald-600' : 'text-green-600'}/> Cash
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <DollarSign className="h-4 w-4 text-slate-400" />
+                  </div>
+                  <input
+                    type="text"
+                    value={cashInput}
+                    onChange={(e) => handleInput(e.target.value, setCashInput)}
+                    className="w-full border border-slate-300 rounded-lg py-2 pl-9 outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                    placeholder="0.00"
+                  />
+                </div>
+              </div>
+
+              {numCash > 0 && (
+                <div className={`ml-0 md:ml-6 pl-0 md:pl-4 border-l-2 space-y-3 pt-2 ${closeoutType === 'payin' ? 'border-emerald-200' : 'border-orange-200'}`}>
+                  <label className="block text-xs font-medium text-slate-500 uppercase">
+                    {closeoutType === 'payout' ? 'Take Cash From:' : 'Put Cash Into:'}
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDrawer('1')}
+                      className={`p-2 rounded-lg border text-center transition-all ${
+                        selectedDrawer === '1' 
+                          ? (closeoutType === 'payin' ? 'border-emerald-500 bg-emerald-50 text-emerald-700 ring-2 ring-emerald-200' : 'border-orange-500 bg-orange-50 text-orange-700 ring-2 ring-orange-200')
+                          : 'border-slate-200 hover:border-slate-300 text-slate-600 bg-white'
+                      }`}
+                    >
+                      <div className="font-semibold text-sm">Drawer 1</div>
+                      <div className="text-xs mt-0.5">Bal: ${drawer1Balance.toFixed(2)}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDrawer('2')}
+                      className={`p-2 rounded-lg border text-center transition-all ${
+                        selectedDrawer === '2' 
+                          ? (closeoutType === 'payin' ? 'border-emerald-500 bg-emerald-50 text-emerald-700 ring-2 ring-emerald-200' : 'border-orange-500 bg-orange-50 text-orange-700 ring-2 ring-orange-200')
+                          : 'border-slate-200 hover:border-slate-300 text-slate-600 bg-white'
+                      }`}
+                    >
+                      <div className="font-semibold text-sm">Drawer 2</div>
+                      <div className="text-xs mt-0.5">Bal: ${drawer2Balance.toFixed(2)}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDrawer('safe')}
+                      className={`p-2 rounded-lg border text-center transition-all ${
+                        selectedDrawer === 'safe' 
+                          ? (closeoutType === 'payin' ? 'border-emerald-500 bg-emerald-50 text-emerald-700 ring-2 ring-emerald-200' : 'border-green-500 bg-green-50 text-green-700 ring-2 ring-green-200')
+                          : 'border-slate-200 hover:border-slate-300 text-slate-600 bg-white'
+                      }`}
+                    >
+                      <div className="font-semibold text-sm">Safe</div>
+                      <div className="text-xs mt-0.5">Bal: ${safeBalance.toFixed(2)}</div>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center border-t border-slate-200 pt-5">
+                <label className="text-sm font-medium text-slate-700 flex items-center gap-2">
+                  <Smartphone size={16} className="text-slate-800"/> Apple Pay
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <DollarSign className="h-4 w-4 text-slate-400" />
+                  </div>
+                  <input
+                    type="text"
+                    value={applePayInput}
+                    onChange={(e) => handleInput(e.target.value, setApplePayInput)}
+                    className="w-full border border-slate-300 rounded-lg py-2 pl-9 outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                    placeholder="0.00"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+                <label className="text-sm font-medium text-slate-700 flex items-center gap-2">
+                  <Smartphone size={16} className="text-green-600"/> CashApp
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <DollarSign className="h-4 w-4 text-slate-400" />
+                  </div>
+                  <input
+                    type="text"
+                    value={cashAppInput}
+                    onChange={(e) => handleInput(e.target.value, setCashAppInput)}
+                    className="w-full border border-slate-300 rounded-lg py-2 pl-9 outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                    placeholder="0.00"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className={`flex justify-between items-center text-white rounded-xl p-4 ${closeoutType === 'payin' ? 'bg-emerald-700' : 'bg-slate-800'}`}>
+              <span className="font-medium text-white/80">
+                {closeoutType === 'payout' ? 'Total Checkout' : 'Total Collected'}
+              </span>
+              <span className="text-2xl font-bold">${numTotal.toFixed(2)}</span>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className={`w-full text-white font-bold py-4 px-4 rounded-xl transition-colors shadow-sm flex justify-center items-center gap-2 mt-4 ${isSubmitting ? 'bg-slate-400 cursor-not-allowed' : editingTx ? 'bg-blue-500 hover:bg-blue-600' : closeoutType === 'payin' ? 'bg-emerald-500 hover:bg-emerald-600' : 'bg-orange-500 hover:bg-orange-600'}`}
+            >
+              <CheckCircle2 size={20} />
+              {isSubmitting ? 'Processing...' : editingTx ? 'Update Transaction' : closeoutType === 'payin' ? 'Confirm Pay-In' : 'Confirm Payout'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  };
+
+  const ManageTab = () => {
+    // Staff Setup
+    const [newEmpName, setNewEmpName] = useState('');
+    const [newEmpRole, setNewEmpRole] = useState('Server');
+    
+    // Manager Setup
+    const [newManagerName, setNewManagerName] = useState('');
+    const [newManagerPin, setNewManagerPin] = useState('');
+
+    // Settings Setup
+    const [localD1, setLocalD1] = useState(settings.drawer1Starting || 200);
+    const [localD2, setLocalD2] = useState(settings.drawer2Starting || 200);
+    const [localSafe, setLocalSafe] = useState(settings.cashOnHandStarting || 500);
+    const [localOffset, setLocalOffset] = useState(settings.businessDayOffset || 4);
+    const [localOwnerEmail, setLocalOwnerEmail] = useState(settings.ownerEmail || '');
+    const [localAccEmail, setLocalAccEmail] = useState(settings.accountantEmail || '');
+    const [isSavingSettings, setIsSavingSettings] = useState(false);
+
+    const handleAddEmployee = async (e) => {
+      e.preventDefault();
+      if (!newEmpName.trim()) return;
+      const newEmp = { id: Date.now().toString(), name: newEmpName.trim(), role: newEmpRole };
+      try {
+        await addEmployee(newEmp);
+        setNewEmpName('');
+        showNotification(`${newEmp.name} added successfully!`);
+      } catch (error) { showNotification("Error saving employee."); }
+    };
+
+    const handleAddManager = async (e) => {
+      e.preventDefault();
+      if (!newManagerName.trim() || newManagerPin.length < 4) return;
+      const newMgr = { id: Date.now().toString(), name: newManagerName.trim(), pin: newManagerPin.trim() };
+      try {
+        await addManager(newMgr);
+        setNewManagerName('');
+        setNewManagerPin('');
+        showNotification(`Manager ${newMgr.name} added successfully!`);
+      } catch (error) { showNotification("Error saving manager."); }
+    };
+
+    const handleSaveSettings = async (e) => {
+      e.preventDefault();
+      setIsSavingSettings(true);
+      try {
+        await setSettings({
+          drawer1Starting: parseFloat(localD1 || 0),
+          drawer2Starting: parseFloat(localD2 || 0),
+          cashOnHandStarting: parseFloat(localSafe || 0),
+          businessDayOffset: parseFloat(localOffset || 0),
+          ownerEmail: localOwnerEmail,
+          accountantEmail: localAccEmail
+        });
+        showNotification('Settings saved successfully!');
+      } catch (error) { showNotification("Error saving settings."); }
+      setIsSavingSettings(false);
+    };
+
+    const pullEndingBalances = () => {
+      setLocalD1(drawer1Balance.toFixed(2));
+      setLocalD2(drawer2Balance.toFixed(2));
+      setLocalSafe(safeBalance.toFixed(2));
+      showNotification("Ending balances pulled! Hit save to start the new day.");
+    };
+
+    return (
+      <div className="space-y-8 animate-in fade-in duration-300 max-w-6xl mx-auto">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          
+          {/* Settings / Daily Setup */}
+          <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100 h-max">
+            <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center gap-2">
+              <Wallet className="text-orange-500" /> Drawers, Time & Reporting
+            </h3>
+            
+            <button 
+              type="button" 
+              onClick={pullEndingBalances}
+              className="w-full mb-5 bg-blue-50 text-blue-600 border border-blue-200 font-semibold py-2 px-4 rounded-lg hover:bg-blue-100 transition-colors text-sm"
+            >
+              Pull Yesterday's Ending Balances
+            </button>
+
+            <form onSubmit={handleSaveSettings} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Starting Cash: Drawer 1</label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <DollarSign className="h-4 w-4 text-slate-400" />
+                  </div>
+                  <input
+                    type="number" step="0.01" value={localD1} onChange={(e) => setLocalD1(e.target.value)}
+                    className="w-full border border-slate-300 rounded-lg p-2 pl-9 outline-none focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Starting Cash: Drawer 2</label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <DollarSign className="h-4 w-4 text-slate-400" />
+                  </div>
+                  <input
+                    type="number" step="0.01" value={localD2} onChange={(e) => setLocalD2(e.target.value)}
+                    className="w-full border border-slate-300 rounded-lg p-2 pl-9 outline-none focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Starting Cash: Cash on Hand (Safe)</label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <DollarSign className="h-4 w-4 text-slate-400" />
+                  </div>
+                  <input
+                    type="number" step="0.01" value={localSafe} onChange={(e) => setLocalSafe(e.target.value)}
+                    className="w-full border border-slate-300 rounded-lg p-2 pl-9 outline-none focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+              </div>
+              <div className="border-t border-slate-100 pt-4 mt-4">
+                <label className="block text-sm font-medium text-slate-700 mb-1">End of Business Day (AM)</label>
+                <input
+                  type="number" min="0" max="12" value={localOffset} onChange={(e) => setLocalOffset(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-orange-500"
+                />
+                <p className="text-xs text-slate-500 mt-1">Example: "4" means 4:00 AM. Checkouts before this time count towards yesterday.</p>
+              </div>
+
+              <div className="border-t border-slate-100 pt-4 mt-4">
+                <label className="block text-sm font-medium text-slate-700 mb-1">Owner Email (For Reports)</label>
+                <input
+                  type="email" value={localOwnerEmail} onChange={(e) => setLocalOwnerEmail(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-orange-500"
+                  placeholder="owner@email.com"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Accountant Email</label>
+                <input
+                  type="email" value={localAccEmail} onChange={(e) => setLocalAccEmail(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-orange-500"
+                  placeholder="accountant@email.com"
+                />
+              </div>
+
+              <button disabled={isSavingSettings} type="submit" className="w-full bg-slate-800 hover:bg-slate-900 text-white font-medium py-3 px-4 rounded-lg transition-colors mt-4">
+                {isSavingSettings ? 'Saving...' : 'Save Settings'}
+              </button>
+            </form>
+          </div>
+
+          {/* Employee Management */}
+          <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100">
+            <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center gap-2">
+              <Users className="text-orange-500" /> Manage Staff
+            </h3>
+            <form onSubmit={handleAddEmployee} className="flex flex-col gap-3 mb-6">
+              <input
+                type="text" placeholder="Employee Name" value={newEmpName} onChange={(e) => setNewEmpName(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-orange-500" required
+              />
+              <div className="flex gap-2">
+                <select 
+                  value={newEmpRole} onChange={(e) => setNewEmpRole(e.target.value)}
+                  className="flex-1 border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-orange-500 bg-white"
+                >
+                  <option value="Server">Server</option>
+                  <option value="Bartender">Bartender</option>
+                  <option value="Support">Support</option>
+                </select>
+                <button type="submit" className="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg transition-colors">
+                  <Plus size={20} />
+                </button>
+              </div>
+            </form>
+            <div className="space-y-3 max-h-80 overflow-y-auto pr-2">
+              {employees.length === 0 ? <p className="text-sm text-slate-500 text-center py-4">No staff added yet.</p> : 
+                employees.map(emp => (
+                  <div key={emp.id} className="flex justify-between items-center p-3 bg-slate-50 rounded-lg border border-slate-100">
+                    <div>
+                      <p className="font-semibold text-slate-800">{emp.name}</p>
+                      <p className="text-xs text-slate-500">{emp.role}</p>
+                    </div>
+                    <button onClick={() => removeEmployee(emp.id)} className="text-red-500 hover:text-red-700 text-sm font-medium p-2">Remove</button>
+                  </div>
+                ))
+              }
+            </div>
+          </div>
+
+          {/* Manager Management */}
+          <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100">
+            <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center gap-2">
+              <Lock className="text-orange-500" /> Manager PINs
+            </h3>
+            <form onSubmit={handleAddManager} className="flex flex-col gap-3 mb-6">
+              <input
+                type="text" placeholder="Manager Name" value={newManagerName} onChange={(e) => setNewManagerName(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-orange-500" required
+              />
+              <div className="flex gap-2">
+                <input 
+                  type="text" placeholder="4-Digit PIN" maxLength="4" value={newManagerPin} onChange={(e) => setNewManagerPin(e.target.value.replace(/[^0-9]/g, ''))}
+                  className="flex-1 border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-orange-500 tracking-widest text-center" required
+                />
+                <button type="submit" className="bg-slate-800 hover:bg-slate-900 text-white px-4 py-2 rounded-lg transition-colors">
+                  <Plus size={20} />
+                </button>
+              </div>
+            </form>
+            <div className="space-y-3 max-h-80 overflow-y-auto pr-2">
+              {managers.length === 0 ? <p className="text-sm text-slate-500 text-center py-4">No extra managers added.</p> : 
+                managers.map(mgr => (
+                  <div key={mgr.id} className="flex justify-between items-center p-3 bg-slate-50 rounded-lg border border-slate-100">
+                    <div>
+                      <p className="font-semibold text-slate-800">{mgr.name}</p>
+                      <p className="text-xs text-slate-500 tracking-widest">PIN: ****</p>
+                    </div>
+                    <button onClick={() => removeManager(mgr.id)} className="text-red-500 hover:text-red-700 text-sm font-medium p-2">Remove</button>
+                  </div>
+                ))
+              }
+            </div>
+          </div>
+
+        </div>
+      </div>
+    );
+  };
+
+  // --- EARLY RETURN FOR LOGIN MOVED TO BOTTOM SAFELY ---
+  if (!isAuthenticated) {
+    return <LoginScreen />;
+  }
+
+  // --- MAIN APP LAYOUT ---
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row font-sans text-slate-900">
+      
+      {/* Mobile Header */}
+      <div className="md:hidden bg-slate-900 text-white p-4 flex justify-between items-center">
+        <div className="flex items-center gap-2 font-bold text-xl tracking-tight text-orange-400">
+          <ChefHat size={28} className="text-white"/> Curry n Jerk
+        </div>
+        <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}>
+          {isMobileMenuOpen ? <X size={28} /> : <Menu size={28} />}
+        </button>
+      </div>
+
+      {/* Sidebar Navigation */}
+      <nav className={`${isMobileMenuOpen ? 'block' : 'hidden'} md:block w-full md:w-64 bg-slate-900 text-slate-300 md:min-h-screen flex-shrink-0 transition-all z-50 flex flex-col`}>
+        <div className="p-6 hidden md:flex items-center gap-3 mb-2">
+          <ChefHat size={32} className="text-white"/>
+          <div>
+            <h1 className="font-bold text-xl tracking-tight text-white leading-tight">Curry n Jerk</h1>
+            <span className="text-orange-400 text-xs font-semibold uppercase tracking-wider">Closeout App</span>
+          </div>
+        </div>
+        
+        {/* Database Status Indicator */}
+        <div className="px-6 pb-6 pt-2">
+          {isFirebaseConfigured ? (
+            <div className="flex items-center gap-2 text-xs font-medium text-green-400 bg-green-400/10 p-2 rounded-lg border border-green-400/20">
+              <Cloud size={14} /> Cloud Sync Active
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-xs font-medium text-amber-400 bg-amber-400/10 p-2 rounded-lg border border-amber-400/20">
+              <CloudOff size={14} /> Local Storage Only
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-2 px-4 py-4 md:py-0 flex-1">
+          <button 
+            onClick={() => { setCurrentTab('dashboard'); setIsMobileMenuOpen(false); }}
+            className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors text-left ${currentTab === 'dashboard' ? 'bg-orange-500 text-white font-medium' : 'hover:bg-slate-800 hover:text-white'}`}
+          >
+            <LayoutDashboard size={20} /> Dashboard
+          </button>
+          <button 
+            onClick={() => { setCurrentTab('closeout'); setIsMobileMenuOpen(false); }}
+            className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors text-left ${currentTab === 'closeout' ? 'bg-orange-500 text-white font-medium' : 'hover:bg-slate-800 hover:text-white'}`}
+          >
+            <CreditCard size={20} /> New Closeout
+          </button>
+          <button 
+            onClick={() => { setCurrentTab('manage'); setIsMobileMenuOpen(false); }}
+            className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors text-left ${currentTab === 'manage' ? 'bg-orange-500 text-white font-medium' : 'hover:bg-slate-800 hover:text-white'}`}
+          >
+            <Settings size={20} /> Settings & Staff
+          </button>
+        </div>
+
+        {/* Logout Button */}
+        <div className="p-4 mt-auto">
+          <div className="text-center mb-3 text-xs text-slate-500">Logged in as {authUser}</div>
+          <button 
+            onClick={handleLogout}
+            className="w-full flex justify-center items-center gap-2 px-4 py-3 rounded-lg border border-slate-700 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
+          >
+            <LogOut size={16} /> Log Out
+          </button>
+        </div>
+      </nav>
+
+      {/* Main Content Area */}
+      <main className="flex-1 p-4 md:p-8 overflow-y-auto relative bg-slate-50">
+        {notification && (
+          <div className="fixed top-4 right-4 md:top-8 md:right-8 bg-slate-800 text-white px-6 py-3 rounded-lg shadow-lg flex items-center gap-3 z-50 animate-in slide-in-from-top-4">
+            <CheckCircle2 size={20} className="text-green-400" />
+            <span className="font-medium">{notification}</span>
+          </div>
+        )}
+
+        {currentTab === 'dashboard' && <DashboardTab />}
+        {currentTab === 'closeout' && <CloseoutTab />}
+        {currentTab === 'manage' && <ManageTab />}
+      </main>
+    </div>
+  );
+}

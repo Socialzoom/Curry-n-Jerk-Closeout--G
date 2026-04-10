@@ -1,4 +1,4 @@
--- Enable UUID extension if not already active
+-- Enable UUID ext09ension if not already active
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- 1. `users` (Managers/Admins)
