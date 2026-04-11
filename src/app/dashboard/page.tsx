@@ -61,7 +61,8 @@ export default function DashboardPage() {
   const [managerId, setManagerId] = useState<string | null>(null);
 
   // Filters & State
-  const [selectedDate, setSelectedDate] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   
   // Form States - Drop
   const [depositAmount, setDepositAmount] = useState('');
@@ -125,16 +126,18 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    if (!selectedDate && settings.business_day_offset !== undefined) {
+    if (!startDate && !endDate && settings.business_day_offset !== undefined) {
       const d = new Date();
       if (d.getHours() < settings.business_day_offset) d.setDate(d.getDate() - 1);
       const pad = (n: number) => n.toString().padStart(2, '0');
-      setSelectedDate(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
+      const defaultDate = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      setStartDate(defaultDate);
+      setEndDate(defaultDate);
     }
   }, [settings]);
 
-  // Math logic corresponding to business_date matching selectedDate
-  const filteredTransactions = transactions.filter(tx => tx.business_date === selectedDate);
+  // Math logic corresponding to business_date matching date range
+  const filteredTransactions = transactions.filter(tx => tx.business_date >= startDate && tx.business_date <= endDate);
   const filteredNotes = notes.filter(n => {
     const t = n.timestamp || n.created_at;
     if (!t) return false;
@@ -143,7 +146,7 @@ export default function DashboardPage() {
     if (d.getHours() < offset) d.setDate(d.getDate() - 1);
     const pad = (num: number) => num.toString().padStart(2, '0');
     const bizDate = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    return bizDate === selectedDate;
+    return bizDate >= startDate && bizDate <= endDate;
   });
 
   let totalPayout = 0;
@@ -219,7 +222,7 @@ export default function DashboardPage() {
     if (amt > bal) return showNotification(`Not enough funds. Balance is $${bal.toFixed(2)}`);
 
     const { error } = await supabase.from('transactions').insert([{
-      business_date: selectedDate,
+      business_date: endDate,
       manager_id: managerId,
       bank_id: sourceId,
       type: 'foh_drop',
@@ -260,7 +263,7 @@ export default function DashboardPage() {
     const notePayload = expNote ? `[${expCategory}] ${expNote}` : `[${expCategory}]`;
 
     const { error } = await supabase.from('transactions').insert([{
-      business_date: selectedDate,
+      business_date: endDate,
       manager_id: managerId,
       bank_id: sourceId,
       type: 'expense',
@@ -307,55 +310,86 @@ export default function DashboardPage() {
     else fetchData();
   };
 
-  const exportToCSV = () => {
+  const exportCSV = () => {
     showNotification("Exporting CSV...");
-    const headers = ['Business Date', 'Time', 'Type', 'Amount', 'Method', 'Employee', 'Manager', 'Notes'];
+    const headers = ['Business Date', 'Time', 'Type', 'Employee', 'Manager', 'Category', 'Method', 'Amount', 'Bank', 'Notes'];
+    
+    // Add BOM so Excel opens CSVs correctly without encoding issues
+    const BOM = "\uFEFF";
+    
     const rows = filteredTransactions.map(tx => {
-       const emp = staff.find(x => x.id === tx.staff_id);
+       const empId = tx.server_id || tx.staff_id;
+       const emp = staff.find(x => x.id === empId);
        const mgr = users.find(x => x.id === tx.manager_id);
+       const bank = banks.find(x => x.id === tx.bank_id);
+       
+       // Handle both standard schema notes and new requested schema columns
+       let category = tx.expense_category || '';
+       let finalNote = tx.expense_note !== undefined ? tx.expense_note : (tx.notes || '');
+
+       if (!category && finalNote && finalNote.startsWith('[')) {
+          const closeBr = finalNote.indexOf(']');
+          if (closeBr > -1) {
+            category = finalNote.substring(1, closeBr);
+            finalNote = finalNote.substring(closeBr + 1).trim();
+          }
+       }
+
+       const empCol = emp ? `${emp.full_name} (${emp.role})` : '';
+       const mgrCol = mgr?.full_name || mgr?.name || '';
+
+       // Time string formatting
+       const timeString = tx.created_at ? new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+       
        return [
-         tx.business_date, tx.created_at, tx.type, tx.actual_amount, tx.payment_method, 
-         emp?.full_name || '', mgr?.full_name || '', tx.notes || ''
-       ].map(v => `"${v}"`).join(',');
+         tx.business_date || '', 
+         timeString, 
+         tx.type || '', 
+         empCol,
+         mgrCol,
+         category,
+         tx.payment_method || '', 
+         tx.actual_amount || '', 
+         bank?.name || 'Unknown Bank',
+         finalNote
+       ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(',');
     });
-    const csvContent = "data:text/csv;charset=utf-8," + headers.join(',') + "\n" + rows.join('\n');
-    const encodedUri = encodeURI(csvContent);
+    
+    const csvString = headers.join(',') + "\n" + rows.join('\n');
+    const blob = new Blob([BOM + csvString], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `CNJ_Report_${selectedDate}.csv`);
+    const url = URL.createObjectURL(blob);
+    link.setAttribute("href", url);
+    link.setAttribute("download", `CNJ_Report_${startDate}_to_${endDate}.csv`);
     document.body.appendChild(link);
     link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const handleEndOfDay = () => {
-    exportToCSV();
-    const body = `End of Day Report for Curry n Jerk - ${selectedDate}
-Generated by: ${authUser}
+    exportCSV();
+    const body = `*** MANAGER: PLEASE ATTACH THE DOWNLOADED CSV TO THIS EMAIL ***
 
---- PAYOUT SUMMARY (House -> Staff) ---
-Total Payouts: $${totalPayout.toFixed(2)}
-Cash Paid Out: $${totalCash.toFixed(2)}
-Digital Payouts: $${totalDigital.toFixed(2)} (Apple: $${totalApplePay.toFixed(2)}, CashApp: $${totalCashApp.toFixed(2)})
+End of Day Report (${startDate} to ${endDate})
 
---- PAY-INS SUMMARY (Staff -> House) ---
-Total Cash Collected from Staff: $${totalPayIns.toFixed(2)}
+Total FOH Drops: $${totalDeposits.toFixed(2)}
+Total Expenses: $${totalExpenses.toFixed(2)}
+Cash Payouts: $${totalCash.toFixed(2)}
+Digital Payouts: $${totalDigital.toFixed(2)}`;
 
---- FOH DROPS ---
-Total Dropped: $${totalDeposits.toFixed(2)}
-
---- STORE EXPENSES ---
-Total Store Expenses: $${totalExpenses.toFixed(2)}
-
---- ENDING BALANCES ---
-Drawer 1: $${liveDrawer1.toFixed(2)}
-Drawer 2: $${liveDrawer2.toFixed(2)}
-Safe: $${liveSafe.toFixed(2)}
-
-NOTE: Don't forget to attach the downloaded CSV file to this email!`;
-    const subject = `Curry n Jerk End of Day Report - ${selectedDate}`;
-    const emails = [settings.owner_email, settings.accountant_email].filter(Boolean).join(',');
-    const mailto = `mailto:${emails}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-    window.location.href = mailto;
+    const subject = `Curry n Jerk End of Day Report - ${startDate} to ${endDate}`;
+    
+    const ownerEmail = settings?.owner_email || '';
+    let mailtoUrl = `mailto:${ownerEmail}?subject=${encodeURIComponent(subject)}`;
+    
+    if (settings?.accountant_email) {
+      mailtoUrl += `&cc=${settings.accountant_email}`;
+    }
+    
+    mailtoUrl += `&body=${encodeURIComponent(body)}`;
+    
+    window.location.href = mailtoUrl;
   };
 
   if (loading) return <div className="p-10 text-center font-semibold text-slate-500 animate-pulse">Loading Live Data...</div>;
@@ -386,14 +420,21 @@ NOTE: Don't forget to attach the downloaded CSV file to this email!`;
             <Calendar size={16} className="text-slate-500" />
             <input 
               type="date" 
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="outline-none text-slate-700 bg-transparent cursor-pointer font-bold"
+            />
+            <span className="text-slate-400 font-bold mx-1">to</span>
+            <input 
+              type="date" 
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
               className="outline-none text-slate-700 bg-transparent cursor-pointer font-bold"
             />
           </div>
         </div>
         <div className="flex flex-col sm:flex-row flex-wrap gap-3">
-          <button onClick={exportToCSV} className="flex items-center gap-2 px-4 py-2 bg-slate-800 text-white rounded-lg hover:bg-slate-700 transition-colors text-sm font-medium shadow-sm">
+          <button onClick={exportCSV} className="flex items-center gap-2 px-4 py-2 bg-slate-800 text-white rounded-lg hover:bg-slate-700 transition-colors text-sm font-medium shadow-sm">
             <Download size={16}/> Export CSV
           </button>
           <button onClick={handleEndOfDay} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium shadow-sm">
@@ -657,10 +698,20 @@ NOTE: Don't forget to attach the downloaded CSV file to this email!`;
                   const isExpense = tx.type === 'expense';
                   const isPayIn = tx.type === 'pay_in';
                   const isPayout = tx.type === 'payout' || !tx.type;
-                  const emp = staff.find(e => e.id === tx.staff_id);
+                  const empId = tx.server_id || tx.staff_id;
+                  const emp = staff.find(e => e.id === empId);
                   const mgr = users.find(u => u.id === tx.manager_id);
                   const bank = banks.find(b => b.id === tx.bank_id);
                   
+                  let dispCategory = tx.expense_category;
+                  if (!dispCategory && tx.notes && tx.notes.startsWith('[')) {
+                     const endBr = tx.notes.indexOf(']');
+                     if (endBr > -1) dispCategory = tx.notes.substring(1, endBr);
+                  }
+                  dispCategory = dispCategory || 'Store Expense';
+
+                  const userCategoryLabel = isDeposit ? 'FOH Drop' : isExpense ? dispCategory : (emp ? emp.full_name : 'Unknown Employee');
+
                   return (
                     <tr key={tx.id} className={`transition-colors ${isDeposit ? 'bg-purple-50/40 hover:bg-purple-50' : isExpense ? 'bg-red-50/40 hover:bg-red-50' : isPayIn ? 'bg-emerald-50/40 hover:bg-emerald-50' : 'hover:bg-slate-50'}`}>
                       <td className="px-6 py-4 whitespace-nowrap text-slate-600">
@@ -673,7 +724,7 @@ NOTE: Don't forget to attach the downloaded CSV file to this email!`;
                       </td>
                       <td className="px-6 py-4">
                         <span className="font-semibold text-slate-800 block">
-                          {isDeposit ? '--' : isExpense ? 'Store Expense' : (emp ? emp.full_name : 'Unknown')}
+                          {userCategoryLabel}
                         </span>
                         <span className="text-slate-400 text-[10px] uppercase tracking-wider">
                           By {mgr?.full_name || 'Admin'}

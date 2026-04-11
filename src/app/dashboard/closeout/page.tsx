@@ -124,7 +124,7 @@ export default function CloseoutPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedEmployee) return showNotification("Please select an employee.");
+    if (!selectedEmployee) { showNotification("Please select an employee first!"); return; }
     if (numTotal <= 0) return showNotification("Please enter at least one payout/pay-in amount.");
     if (!managerId) return showNotification("Error: Manager ID not found. Ensure you are safely logged in.");
 
@@ -156,6 +156,7 @@ export default function CloseoutPage() {
         business_date: targetBusinessDate,
         manager_id: managerId,
         staff_id: selectedEmployee,
+        server_id: selectedEmployee,
         bank_id: activeBankId,
         type: closeoutType,
         actual_amount: numCash,
@@ -174,6 +175,7 @@ export default function CloseoutPage() {
         business_date: targetBusinessDate,
         manager_id: managerId,
         staff_id: selectedEmployee,
+        server_id: selectedEmployee,
         bank_id: appleBank,
         type: closeoutType,
         actual_amount: numApplePay,
@@ -192,6 +194,7 @@ export default function CloseoutPage() {
         business_date: targetBusinessDate,
         manager_id: managerId,
         staff_id: selectedEmployee,
+        server_id: selectedEmployee,
         bank_id: cashappBank,
         type: closeoutType,
         actual_amount: numCashApp,

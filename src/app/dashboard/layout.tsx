@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ChefHat, Menu, X, Cloud, CloudOff, LayoutDashboard, CreditCard, Settings, LogOut } from 'lucide-react';
+import { ChefHat, Menu, X, Cloud, CloudOff, LayoutDashboard, CreditCard, Settings, LogOut, Wine } from 'lucide-react';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -84,6 +84,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors text-left ${pathname === '/dashboard/closeout' ? 'bg-orange-500 text-white font-medium' : 'hover:bg-slate-800 hover:text-white'}`}
           >
             <CreditCard size={20} /> New Closeout
+          </Link>
+          <Link 
+            href="/dashboard/bottles"
+            onClick={() => setIsMobileMenuOpen(false)}
+            className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors text-left ${pathname === '/dashboard/bottles' ? 'bg-orange-500 text-white font-medium' : 'hover:bg-slate-800 hover:text-white'}`}
+          >
+            <Wine size={20} /> Bottle Service
           </Link>
           <Link 
             href="/dashboard/manage"
