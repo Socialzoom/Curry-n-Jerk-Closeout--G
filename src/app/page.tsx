@@ -11,6 +11,25 @@ export default function ManagerLogin() {
   const [managerName, setManagerName] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  // Device-Level Auth
+  useEffect(() => {
+    const checkSession = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        router.replace('/login');
+      }
+    };
+    checkSession();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!session) {
+        router.replace('/login');
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, [router]);
+
   // Auto-submit when PIN reaches 4 digits
   useEffect(() => {
     if (pin.length === 4) {

@@ -3,7 +3,8 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ChefHat, Menu, X, Cloud, CloudOff, LayoutDashboard, CreditCard, Settings, LogOut, Wine } from 'lucide-react';
+import { ChefHat, Menu, X, Cloud, CloudOff, LayoutDashboard, CreditCard, Settings, LogOut, Wine, Lock } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -15,20 +16,35 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const isSyncActive = true; 
 
   useEffect(() => {
-    // Check auth
-    const user = sessionStorage.getItem('cnj-auth-user');
-    if (!user) {
-        // We will fallback to Admin if we are in dev/testing, or force redirect? 
-        // Let's redirect to login if no auth is found.
-      router.push('/');
-    } else {
-      setAuthUser(user);
-    }
+    const checkAuth = async () => {
+      // 1. Device Authorization Check
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        router.replace('/login');
+        return;
+      }
+
+      // 2. Terminal PIN Check
+      const user = sessionStorage.getItem('cnj-auth-user');
+      if (!user) {
+        router.push('/');
+      } else {
+        setAuthUser(user);
+      }
+    };
+    
+    checkAuth();
   }, [router]);
 
   const handleLogout = () => {
     sessionStorage.removeItem('cnj-auth-user');
     router.push('/');
+  };
+
+  const handleLockDevice = async () => {
+    await supabase.auth.signOut();
+    sessionStorage.removeItem('cnj-auth-user');
+    router.replace('/login');
   };
 
   // Avoid flashing unauthenticated state
@@ -106,9 +122,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <div className="text-center mb-3 text-xs text-slate-500">Logged in as {authUser}</div>
           <button 
             onClick={handleLogout}
-            className="w-full flex justify-center items-center gap-2 px-4 py-3 rounded-lg border border-slate-700 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
+            className="w-full flex justify-center items-center gap-2 px-4 py-3 rounded-lg border border-slate-700 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors mb-2"
           >
-            <LogOut size={16} /> Log Out
+            <LogOut size={16} /> Close Terminal
+          </button>
+          <button 
+            onClick={handleLockDevice}
+            className="w-full flex justify-center items-center gap-2 px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-500 hover:bg-red-500 hover:text-white transition-colors"
+          >
+            <Lock size={16} /> Lock Device
           </button>
         </div>
       </nav>
