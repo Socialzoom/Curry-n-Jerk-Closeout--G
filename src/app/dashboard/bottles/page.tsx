@@ -18,6 +18,7 @@ export default function BottleRoomPage() {
   const [bottleSales, setBottleSales] = useState<any[]>([]);
   const [staff, setStaff] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
+  const [banks, setBanks] = useState<any[]>([]);
   const [settings, setSettings] = useState<any>({ business_day_offset: 4 });
 
   // Filters
@@ -34,6 +35,7 @@ export default function BottleRoomPage() {
   const [saleStaff, setSaleStaff] = useState('');
   const [saleBottle, setSaleBottle] = useState('');
   const [paymentType, setPaymentType] = useState('Cash');
+  const [selectedBank, setSelectedBank] = useState('');
   const [saleAmount, setSaleAmount] = useState('');
   const [isLoggingSale, setIsLoggingSale] = useState(false);
 
@@ -44,13 +46,15 @@ export default function BottleRoomPage() {
         { data: salesRes },
         { data: staffRes },
         { data: usersRes },
-        { data: setRes }
+        { data: setRes },
+        { data: banksRes }
       ] = await Promise.all([
         supabase.from('bottles').select('*').order('name', { ascending: true }),
         supabase.from('bottle_sales').select('*').order('created_at', { ascending: false }),
         supabase.from('staff').select('*'),
         supabase.from('users').select('*'),
-        supabase.from('settings').select('*').eq('id', 1).single()
+        supabase.from('settings').select('*').eq('id', 1).single(),
+        supabase.from('banks').select('*')
       ]);
 
       if (botRes) setBottles(botRes);
@@ -58,6 +62,7 @@ export default function BottleRoomPage() {
       if (staffRes) setStaff(staffRes);
       if (usersRes) setUsers(usersRes);
       if (setRes) setSettings(setRes);
+      if (banksRes) setBanks(banksRes);
 
     } catch (err) {
       console.error(err);
@@ -133,6 +138,10 @@ export default function BottleRoomPage() {
     if (!saleStaff || !saleBottle || isNaN(amount)) {
       return showNotification("Please select staff, bottle, and valid amount.");
     }
+    
+    if (paymentType === 'Cash' && !selectedBank) {
+      return showNotification("Please select a bank to deposit the cash into.");
+    }
 
     setIsLoggingSale(true);
 
@@ -180,9 +189,27 @@ export default function BottleRoomPage() {
       current_stock: selBottle.current_stock - 1
     }).eq('id', saleBottle);
 
+    // 3. Cash Flow Bridge
+    if (paymentType === 'Cash') {
+      const { error: txError } = await supabase.from('transactions').insert({
+        type: 'pay_in',
+        expense_category: 'Bottle Sale',
+        expense_note: selBottle.name,
+        payment_method: 'cash',
+        actual_amount: amount,
+        bank_id: selectedBank,
+        staff_id: saleStaff,
+        server_id: saleStaff,
+        manager_id: managerId,
+        business_date: bizDate
+      });
+      if (txError) return showNotification("Sale logged but cash bridge failed: " + txError.message);
+    }
+
     showNotification("Bottle sale securely logged!");
     setSaleAmount('');
     setPaymentType('Cash');
+    setSelectedBank('');
     setSaleBottle('');
     fetchData();
     setIsLoggingSale(false);
@@ -393,6 +420,25 @@ export default function BottleRoomPage() {
                 </div>
               </div>
             </div>
+
+            {paymentType === 'Cash' && (
+              <div className="animate-in fade-in slide-in-from-top-1">
+                <label className="block text-[10px] font-bold text-emerald-600 uppercase tracking-wide mb-1 flex items-center gap-1">
+                  <DollarSign size={12}/> Deposit Cash Into:
+                </label>
+                <select 
+                  value={selectedBank} 
+                  onChange={(e) => setSelectedBank(e.target.value)}
+                  className="w-full border border-emerald-300 rounded-lg p-3 outline-none focus:ring-2 focus:ring-emerald-500 bg-emerald-50 shadow-sm font-medium text-emerald-900"
+                  required
+                >
+                  <option value="" disabled>Select Drawer or Safe</option>
+                  {banks.map(b => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="pt-4 border-t border-slate-100 mt-6">
               <button 

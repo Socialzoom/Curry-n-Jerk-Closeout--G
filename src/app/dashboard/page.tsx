@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   Calendar, Download, Send, ArrowUpFromLine, ArrowDownToLine, 
-  Landmark, Camera, MessageSquare, Pencil, Trash2, X, ImageIcon, DollarSign, CheckCircle2, Plus 
+  Landmark, Camera, MessageSquare, Pencil, Trash2, X, ImageIcon, DollarSign, CheckCircle2, Plus, Calculator, Paperclip 
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 
@@ -73,13 +73,38 @@ export default function DashboardPage() {
   const [expSource, setExpSource] = useState('Safe');
   const [expCategory, setExpCategory] = useState('Groceries');
   const [expNote, setExpNote] = useState('');
-  const [expImage, setExpImage] = useState<string | null>(null);
+  const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [viewReceipt, setViewReceipt] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Form States - Notes
   const [newNote, setNewNote] = useState('');
+
+  // Form States - Audit
+  const [auditBank, setAuditBank] = useState('Drawer 1');
+  const [auditActualCount, setAuditActualCount] = useState('');
+
+  // Form States - Calculator Modal
+  const [isCalcModalOpen, setIsCalcModalOpen] = useState(false);
+  const [calcTarget, setCalcTarget] = useState<'audit' | 'drop' | null>(null);
+  const [calcBills, setCalcBills] = useState({ hundreds: '', fifties: '', twenties: '', tens: '', fives: '', ones: '', coins: '' });
+
+  const calcTotal = 
+    (parseInt(calcBills.hundreds || '0') * 100) +
+    (parseInt(calcBills.fifties || '0') * 50) +
+    (parseInt(calcBills.twenties || '0') * 20) +
+    (parseInt(calcBills.tens || '0') * 10) +
+    (parseInt(calcBills.fives || '0') * 5) +
+    (parseInt(calcBills.ones || '0') * 1) +
+    (parseFloat(calcBills.coins || '0'));
+    
+  const applyCalcTotal = () => {
+    if (calcTarget === 'audit') setAuditActualCount(calcTotal.toFixed(2));
+    if (calcTarget === 'drop') setDepositAmount(calcTotal.toFixed(2));
+    setIsCalcModalOpen(false);
+    setCalcBills({ hundreds: '', fifties: '', twenties: '', tens: '', fives: '', ones: '', coins: '' });
+  };
 
   const fetchData = async () => {
     try {
@@ -236,15 +261,19 @@ export default function DashboardPage() {
     fetchData();
   };
 
-  const handleExpenseImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setIsUploading(true);
     try {
-      const compressedBase64 = await compressImage(file);
-      setExpImage(compressedBase64);
-    } catch {
-      showNotification("Error compressing image.");
+      const fileName = `${Date.now()}-${file.name}`;
+      const { error } = await supabase.storage.from('receipts').upload(fileName, file);
+      if (error) throw error;
+      const { data } = supabase.storage.from('receipts').getPublicUrl(fileName);
+      setReceiptUrl(data.publicUrl);
+    } catch (err: any) {
+      console.error(err);
+      showNotification("Error uploading receipt.");
     }
     setIsUploading(false);
   };
@@ -269,7 +298,7 @@ export default function DashboardPage() {
       type: 'expense',
       actual_amount: amt,
       payment_method: 'cash',
-      receipt_url: expImage,
+      receipt_url: receiptUrl,
       notes: notePayload
     }]);
 
@@ -277,8 +306,43 @@ export default function DashboardPage() {
     showNotification("Store expense logged successfully!");
     setExpAmount('');
     setExpNote('');
-    setExpImage(null);
+    setReceiptUrl(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
+    fetchData();
+  };
+
+  const handleAudit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!managerId) return showNotification("Manager auth failed.");
+    const amt = parseFloat(auditActualCount || "0");
+    if (isNaN(amt) || amt < 0) return showNotification("Enter a valid actual count.");
+
+    const expected = getLiveBalance(auditBank);
+    const variance = Number((amt - expected).toFixed(2));
+    
+    if (variance === 0) {
+      showNotification("Drawer is perfectly balanced!");
+      setAuditActualCount('');
+      return;
+    }
+
+    const sourceId = getBankId(auditBank);
+    const isShort = variance < 0;
+
+    const { error } = await supabase.from('transactions').insert([{
+      business_date: endDate,
+      manager_id: managerId,
+      bank_id: sourceId,
+      type: isShort ? 'expense' : 'pay_in',
+      expense_category: isShort ? 'Audit Shortage' : 'Audit Overage',
+      actual_amount: Math.abs(variance),
+      payment_method: 'cash',
+      expense_note: `Expected: $${expected.toFixed(2)}, Counted: $${amt.toFixed(2)}`
+    }]);
+
+    if (error) { showNotification(error.message); return; }
+    showNotification(isShort ? 'Audit Shortage Logged!' : 'Audit Overage Logged!');
+    setAuditActualCount('');
     fetchData();
   };
 
@@ -413,6 +477,53 @@ Digital Payouts: $${totalDigital.toFixed(2)}`;
         </div>
       )}
 
+      {isCalcModalOpen && (
+        <div className="fixed inset-0 z-[100] bg-slate-900/60 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
+           <div className="bg-white rounded-xl shadow-2xl w-full max-w-sm overflow-hidden flex flex-col">
+             <div className="bg-slate-800 text-white p-4 flex justify-between items-center">
+               <h3 className="font-bold flex items-center gap-2"><Calculator size={18}/> Cash Calculator</h3>
+               <button onClick={() => setIsCalcModalOpen(false)} className="text-slate-300 hover:text-white transition-colors"><X size={20}/></button>
+             </div>
+             <div className="p-4 space-y-3 max-h-[60vh] overflow-y-auto">
+               {[
+                 { key: 'hundreds', label: '$100 Bills', val: 100 },
+                 { key: 'fifties', label: '$50 Bills', val: 50 },
+                 { key: 'twenties', label: '$20 Bills', val: 20 },
+                 { key: 'tens', label: '$10 Bills', val: 10 },
+                 { key: 'fives', label: '$5 Bills', val: 5 },
+                 { key: 'ones', label: '$1 Bills', val: 1 },
+                 { key: 'coins', label: 'Coins ($)', val: 1, step: '0.01' }
+               ].map(b => (
+                 <div key={b.key} className="flex items-center justify-between gap-4">
+                   <label className="text-sm font-semibold text-slate-600 flex-1">{b.label}</label>
+                   <input 
+                     type="number" 
+                     min="0" 
+                     step={b.step || "1"} 
+                     value={calcBills[b.key as keyof typeof calcBills]} 
+                     onChange={e => setCalcBills({...calcBills, [b.key]: e.target.value})}
+                     className="w-24 border border-slate-300 rounded p-2 outline-none focus:ring-2 focus:ring-blue-500 font-bold text-center bg-slate-50" 
+                     placeholder="0"
+                   />
+                   <span className="text-sm font-bold text-slate-400 w-16 text-right">
+                     ${(Number(calcBills[b.key as keyof typeof calcBills] || 0) * b.val).toFixed(2)}
+                   </span>
+                 </div>
+               ))}
+             </div>
+             <div className="p-4 bg-slate-50 border-t border-slate-100">
+               <div className="flex justify-between items-center mb-4">
+                 <span className="text-sm font-bold text-slate-600 uppercase">Calculated Total:</span>
+                 <span className="text-2xl font-bold text-slate-800">${calcTotal.toFixed(2)}</span>
+               </div>
+               <button onClick={applyCalcTotal} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-lg shadow-sm transition-colors">
+                 Apply Total to Form
+               </button>
+             </div>
+           </div>
+        </div>
+      )}
+
       <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
         <div className="flex items-center gap-4">
           <h2 className="text-2xl font-bold text-slate-800">Dashboard</h2>
@@ -538,7 +649,7 @@ Digital Payouts: $${totalDigital.toFixed(2)}`;
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 mt-6">
         <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100 flex flex-col">
           <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
             <Landmark className="text-purple-500" /> Log FOH Drop
@@ -557,15 +668,20 @@ Digital Payouts: $${totalDigital.toFixed(2)}`;
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-500 uppercase mb-1">Drop Amount</label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <DollarSign className="h-5 w-5 text-slate-400" />
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <DollarSign className="h-5 w-5 text-slate-400" />
+                  </div>
+                  <input
+                    type="text" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value.replace(/[^0-9.]/g, ''))}
+                    className="w-full border border-slate-300 rounded-lg p-2.5 pl-10 outline-none focus:ring-2 focus:ring-purple-500 text-lg font-semibold"
+                    placeholder="0.00" required
+                  />
                 </div>
-                <input
-                  type="text" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value.replace(/[^0-9.]/g, ''))}
-                  className="w-full border border-slate-300 rounded-lg p-2.5 pl-10 outline-none focus:ring-2 focus:ring-purple-500 text-lg font-semibold"
-                  placeholder="0.00" required
-                />
+                <button type="button" onClick={() => { setCalcTarget('drop'); setIsCalcModalOpen(true); }} className="bg-slate-100 hover:bg-slate-200 border border-slate-300 px-3 rounded-lg text-slate-600 transition-colors flex items-center justify-center">
+                  <Calculator size={20}/>
+                </button>
               </div>
             </div>
             <button type="submit" className="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-3 rounded-lg transition-colors shadow-sm flex justify-center items-center gap-2 mt-2">
@@ -620,12 +736,12 @@ Digital Payouts: $${totalDigital.toFixed(2)}`;
               </div>
               <div>
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wide mb-1">Receipt Image</label>
-                <div className="relative">
-                  <input type="file" accept="image/*" capture="environment" onChange={handleExpenseImage} ref={fileInputRef} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                  <div className={`w-full border ${expImage ? 'border-green-500 bg-green-50 text-green-700' : 'border-slate-300 bg-slate-50 text-slate-600'} border-dashed rounded-md p-2 flex items-center justify-center gap-2 text-sm font-medium transition-colors`}>
-                    {isUploading ? <span className="animate-pulse">Wait...</span> : expImage ? <><CheckCircle2 size={16}/> Saved!</> : <><Camera size={16}/> Snap</>}
+                <label className="relative block cursor-pointer">
+                  <input type="file" accept="image/*" capture="environment" hidden onChange={handleFileUpload} ref={fileInputRef} />
+                  <div className={`w-full border ${receiptUrl ? 'border-green-500 bg-green-50 text-green-700' : 'border-slate-300 bg-slate-50 text-slate-600'} border-dashed rounded-md p-2 flex items-center justify-center gap-2 text-sm font-medium transition-colors hover:bg-slate-100`}>
+                    {isUploading ? <span className="animate-pulse">Wait...</span> : receiptUrl ? <><CheckCircle2 size={16}/> Receipt Attached</> : <><Camera size={16}/> Snap</>}
                   </div>
-                </div>
+                </label>
               </div>
             </div>
             <div>
@@ -634,6 +750,61 @@ Digital Payouts: $${totalDigital.toFixed(2)}`;
             </div>
             <button type="submit" disabled={isUploading} className={`w-full text-white font-bold py-2.5 rounded-lg transition-colors flex justify-center items-center gap-2 mt-2 ${isUploading ? 'bg-slate-400' : 'bg-red-500 hover:bg-red-600'}`}>
               <Plus size={18} /> Add Expense
+            </button>
+          </form>
+        </div>
+
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100 flex flex-col">
+          <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
+            <CheckCircle2 className="text-blue-500" /> Log Drawer Audit
+          </h3>
+          <form onSubmit={handleAudit} className="space-y-4 flex-1 flex flex-col justify-end">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 uppercase mb-1">Select Bank</label>
+              <select 
+                value={auditBank} onChange={(e) => setAuditBank(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg p-2.5 outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+              >
+                <option value="Drawer 1">Drawer 1</option>
+                <option value="Drawer 2">Drawer 2</option>
+                <option value="Safe">Safe</option>
+              </select>
+            </div>
+            
+            <div className="grid grid-cols-2 gap-2 text-sm">
+               <div className="bg-slate-50 rounded-lg p-2 border border-slate-100 flex flex-col items-center justify-center">
+                 <span className="text-[10px] uppercase font-bold text-slate-400">Expected</span>
+                 <span className="font-bold text-slate-700">${getLiveBalance(auditBank).toFixed(2)}</span>
+               </div>
+               <div className={`rounded-lg p-2 border flex flex-col items-center justify-center ${!auditActualCount ? 'bg-slate-50 border-slate-100' : parseFloat(auditActualCount) - getLiveBalance(auditBank) === 0 ? 'bg-blue-50 border-blue-200' : parseFloat(auditActualCount) - getLiveBalance(auditBank) < 0 ? 'bg-red-50 border-red-200' : 'bg-emerald-50 border-emerald-200'}`}>
+                 <span className="text-[10px] uppercase font-bold text-slate-400">Variance</span>
+                 <span className={`font-bold ${!auditActualCount ? 'text-slate-400' : parseFloat(auditActualCount) - getLiveBalance(auditBank) === 0 ? 'text-blue-600' : parseFloat(auditActualCount) - getLiveBalance(auditBank) < 0 ? 'text-red-500' : 'text-emerald-500'}`}>
+                   {!auditActualCount ? '$0.00' : (parseFloat(auditActualCount) - getLiveBalance(auditBank) > 0 ? '+' : '') + (parseFloat(auditActualCount) - getLiveBalance(auditBank)).toFixed(2)}
+                 </span>
+               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-500 uppercase mb-1">Actual Cash Counted</label>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <DollarSign className="h-5 w-5 text-slate-400" />
+                  </div>
+                  <input
+                    type="text" value={auditActualCount} onChange={(e) => setAuditActualCount(e.target.value.replace(/[^0-9.]/g, ''))}
+                    className="w-full border border-slate-300 rounded-lg p-2.5 pl-10 outline-none focus:ring-2 focus:ring-blue-500 text-lg font-semibold"
+                    placeholder="0.00" required
+                  />
+                </div>
+                <button type="button" onClick={() => { setCalcTarget('audit'); setIsCalcModalOpen(true); }} className="bg-slate-100 hover:bg-slate-200 border border-slate-300 px-3 rounded-lg text-slate-600 transition-colors flex items-center justify-center">
+                  <Calculator size={20}/>
+                </button>
+              </div>
+            </div>
+            
+            <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-lg transition-colors shadow-sm flex justify-center items-center gap-2 mt-2">
+              <CheckCircle2 size={18} /> Log Audit
             </button>
           </form>
         </div>
@@ -739,7 +910,16 @@ Digital Payouts: $${totalDigital.toFixed(2)}`;
                       </td>
                       <td className="px-6 py-4">
                         {isDeposit ? <span className="text-slate-400 text-xs italic">FOH Drop</span> : 
-                         isExpense ? <span className="text-slate-600 text-xs italic">{tx.notes || 'No description'}</span> : (
+                         isExpense ? (
+                           <div className="flex flex-col gap-1">
+                             <span className="text-slate-600 text-xs italic">{tx.notes || 'No description'}</span>
+                             {tx.receipt_url && (
+                               <a href={tx.receipt_url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-[10px] bg-blue-50 text-blue-600 border border-blue-200 px-2 py-1 rounded w-fit hover:bg-blue-100 transition-colors font-medium">
+                                 <Paperclip size={12} /> View Receipt
+                               </a>
+                             )}
+                           </div>
+                         ) : (
                           <div className="flex gap-1 flex-wrap">
                             {tx.payment_method === 'apple_pay' && <span className="px-2 py-1 rounded text-[10px] font-medium bg-slate-100 text-slate-800 border border-slate-200">Apple Pay</span>}
                             {tx.payment_method === 'cashapp' && <span className="px-2 py-1 rounded text-[10px] font-medium bg-green-100 text-green-800 border border-green-200">CashApp</span>}
